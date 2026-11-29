@@ -8,6 +8,7 @@ import { FavoriteTrackButton } from "@/components/ui/FavoriteTrackButton";
 import { MobileTrackActionsMenu, type MobileTrackAction } from "@/components/ui/MobileTrackActionsMenu";
 import { getAnchoredDialogAnchor, type AnchoredDialogAnchor } from "@/components/ui/anchored-dialog";
 import { Button } from "@/components/ui/button";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import { Artwork } from "./playlist-artwork";
 
 export function LocalTrackRow({
@@ -203,9 +204,12 @@ export function LocalTrackRow({
       <span className="hidden lg:block min-w-0 max-w-[200px] truncate text-xs text-foreground-muted/70">
         {track.album ?? "未知专辑"}
       </span>
-      <span className="shrink-0 text-xs font-mono text-foreground-muted tabular-nums px-2">
-        {formatDuration(track.durationMs)}
-      </span>
+      <div className="flex shrink-0 items-center gap-1.5 px-2">
+        <TrackQualityTag track={track} />
+        <span className="text-xs font-mono text-foreground-muted tabular-nums">
+          {formatDuration(track.durationMs)}
+        </span>
+      </div>
       <div className="flex items-center gap-1 shrink-0" onClick={(event) => event.stopPropagation()}>
         <div className="hidden items-center gap-1 sm:flex">
           {onDownload ? (

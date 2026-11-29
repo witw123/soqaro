@@ -21,6 +21,9 @@ export type CachedLibraryTrackRecord = {
   romanizedLyrics?: string | null;
   provider?: "netease" | "qqmusic" | "bilibili" | "alist" | "local_upload";
   providerTrackId?: string | null;
+  audioQuality?: "standard" | "high" | "exhigh" | "lossless" | "hires" | null;
+  bitrate?: number | null;
+  codec?: string | null;
   mimeType: string;
   durationMs: number;
   sizeBytes: number;
@@ -127,6 +130,9 @@ export type LocalPlaylistTrackRecord = {
   artist: string;
   album: string | null;
   durationMs: number;
+  bitrate?: number | null;
+  codec?: string | null;
+  audioQuality?: "standard" | "high" | "exhigh" | "lossless" | "hires" | null;
   mimeType: string;
   sizeBytes: number;
   artworkUrl: string | null;

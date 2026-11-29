@@ -743,10 +743,10 @@ export function SettingsPage() {
       categoryId: "playback",
       sectionTitle: "音频与控制偏好",
       label: "首选音质",
-      description: "解析并播放平台歌曲时的音质偏好；无权限或曲目缺少高规格时自动平滑回退。",
+      description: "仅支持调整网易云音乐与 QQ 音乐接口下载音质；无权限或曲目缺少高规格时自动回退。",
       keywords: ["音质", "比特率", "无损", "flac", "hires", "128k", "320k", "audio quality"],
       render: () => (
-        <SettingRow key="preferredAudioQuality" label="首选音质" description="解析并播放平台歌曲时的音质偏好；无权限或曲目缺少高规格时自动平滑回退。">
+        <SettingRow key="preferredAudioQuality" label="首选音质" description="仅支持调整网易云音乐与 QQ 音乐接口下载音质；无权限或曲目缺少高规格时自动回退。">
           <select
             aria-label="首选音质"
             className="h-8 min-w-40 rounded-md border border-surface-border bg-surface px-2.5 text-xs text-foreground outline-none focus:border-accent"

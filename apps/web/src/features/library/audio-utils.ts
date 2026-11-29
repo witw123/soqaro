@@ -80,7 +80,7 @@ export async function buildTrackMeta(
     ? parsedEmbeddedMetadata
     : null;
   const durationMs = preparedAssets?.playbackAsset.durationMs
-    ?? embeddedMetadata?.durationMs
+    ?? parsedEmbeddedMetadata.durationMs
     ?? await readDuration(objectUrl);
   const title = truncateMetadataText(
     source?.metadata?.title
@@ -94,7 +94,7 @@ export async function buildTrackMeta(
   ) ?? "本地上传";
   const album = truncateMetadataText(source?.metadata?.album ?? embeddedMetadata?.album);
   const codec = truncateMetadataText(
-    embeddedMetadata?.codec
+    parsedEmbeddedMetadata.codec
       ?? file.type.split("/")[1]?.trim()
   );
   const sourceType = source?.type ?? "local_upload";
@@ -104,7 +104,7 @@ export async function buildTrackMeta(
     artist,
     album,
     durationMs,
-    bitrate: embeddedMetadata?.bitrate ?? null,
+    bitrate: parsedEmbeddedMetadata.bitrate ?? null,
     sizeBytes: file.size,
     codec,
     mimeType: file.type || null,

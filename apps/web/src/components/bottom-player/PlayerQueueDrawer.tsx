@@ -10,6 +10,7 @@ import { getArtworkSourceUrl } from "./artwork-colors";
 import { TrackDistributionBadge } from "@/components/room/TrackDistributionBadge";
 import { findScrollableContainer, useDragAutoScroll } from "@/features/room/hooks/use-drag-auto-scroll";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import {
   executeQueueBatchRemoval,
   pruneSelectedQueueItemIds,
@@ -824,6 +825,7 @@ export function PlayerQueueList({
                        </p>
                        <p className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-foreground-muted/70">
                          <span className="shrink-0 tabular-nums">{formatDuration(track?.durationMs ?? 0)}</span>
+                         <TrackQualityTag track={track} />
                          <span className="min-w-0 truncate">{memberName}上传</span>
                        </p>
                     </div>

@@ -40,6 +40,8 @@ import {
   saveCachedAudioFileToLocalDirectory
 } from "@/features/library/local-audio-storage";
 import { persistRoomSnapshotToLocalRepository } from "@/features/library/local-room-storage";
+import { getAppSettings } from "@/features/settings/settings-store";
+import { isQualityAdjustableProvider } from "@/lib/domain/track-quality";
 import { hasRoomPermission } from "@/features/room/room-permissions";
 import {
   resolveImportedLyrics
@@ -113,7 +115,7 @@ export function useUploadPipelineActions({
       > & Partial<
         Pick<
           TrackMeta,
-          "album" | "artworkUrl" | "sourceType" | "sourceRef" | "loudness" | "originalAsset" | "playbackAsset" | "translatedLyrics" | "romanizedLyrics"
+          "album" | "artworkUrl" | "sourceType" | "sourceRef" | "loudness" | "originalAsset" | "playbackAsset" | "translatedLyrics" | "romanizedLyrics" | "bitrate" | "codec"
         >
       >;
       roomId: string;
@@ -121,10 +123,15 @@ export function useUploadPipelineActions({
       refreshCache?: boolean;
       lyrics?: string | null;
     }) => {
+      const providerForQuality = input.track.sourceRef?.provider ?? input.track.sourceType;
+      const audioQuality = isQualityAdjustableProvider(providerForQuality)
+        ? getAppSettings().playback.preferredAudioQuality
+        : null;
       const cachedRecord = buildCachedLibraryTrackUpsertRecord({
         ...input,
         track: {
           ...input.track,
+          audioQuality,
           lyrics: input.lyrics ?? null
         }
       });

@@ -12,6 +12,7 @@ import { findScrollableContainer, useDragAutoScroll } from "@/features/room/hook
 import { LocalAudioImport } from "./LocalAudioImport";
 import { TrackDistributionBadge } from "./TrackDistributionBadge";
 import { TrackContextMenu, type ContextMenuItem } from "@/components/ui/TrackContextMenu";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -882,6 +883,7 @@ function TrackListSectionBase({
                       <span className="min-w-0 max-w-[45%] truncate">{track.album ?? "未知专辑"}</span>
                       <span className="text-surface-border">/</span>
                       <span className="shrink-0 tabular-nums">{formatDuration(track.durationMs)}</span>
+                      <TrackQualityTag track={track} />
                     </p>
                     <p className="truncate text-xs text-foreground-muted/60">
                       <span

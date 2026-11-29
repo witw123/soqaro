@@ -22,6 +22,8 @@ import { buildRegisterTrackPayload } from "./upload-pipeline";
 import { toCachedLibraryFile } from "@/features/library/cache-library";
 import { resolveLocalArtworkUrl } from "@/features/library/audio-metadata";
 import { getConfiguredLocalRepository } from "@/features/library/local-audio-storage";
+import { getAppSettings } from "@/features/settings/settings-store";
+import { isQualityAdjustableProvider } from "@/lib/domain/track-quality";
 import { hasRoomPermission } from "@/features/room/room-permissions";
 import {
   buildProviderSourceRef,
@@ -77,10 +79,12 @@ export async function prefetchProviderAudio(
   outerSignal?.addEventListener("abort", abortHandler, { once: true });
 
   try {
+    const preferredQuality = getAppSettings().playback.preferredAudioQuality;
+    const requiresQualityMatch = isQualityAdjustableProvider(sourceType);
     const cachedSummary = typeof getCachedLibraryTrackSummaryByProviderTrack === "function"
       ? await getCachedLibraryTrackSummaryByProviderTrack(sourceType, candidate.providerTrackId).catch(() => null)
       : null;
-    if (cachedSummary) {
+    if (cachedSummary && (!requiresQualityMatch || cachedSummary.audioQuality === preferredQuality)) {
       const localRepository = await getConfiguredLocalRepository().catch(() => null);
       if (localRepository) {
         const matchingTrack = await localRepository.readTrack(cachedSummary.fileHash).catch(() => null);
@@ -105,7 +109,7 @@ export async function prefetchProviderAudio(
     const cachedTrack: Awaited<ReturnType<typeof getCachedLibraryTrackByProviderTrack>> | null = (
       await getCachedLibraryTrackByProviderTrack(sourceType, candidate.providerTrackId)
     ) ?? null;
-    if (cachedTrack) {
+    if (cachedTrack && (!requiresQualityMatch || cachedTrack.audioQuality === preferredQuality)) {
       const cachedFile = toCachedLibraryFile({
         file: cachedTrack.file,
         title: candidate.title,
@@ -134,10 +138,10 @@ export async function prefetchProviderAudio(
     };
 
     const source = sourceType === "netease"
-      ? await soqaroApi.downloadNeteaseTrack(candidate.providerTrackId, "exhigh", timeoutCtrl.signal, handleDownloadProgress)
+      ? await soqaroApi.downloadNeteaseTrack(candidate.providerTrackId, preferredQuality, timeoutCtrl.signal, handleDownloadProgress)
       : sourceType === "bilibili"
         ? await soqaroApi.downloadBilibiliTrack(candidate.providerTrackId, timeoutCtrl.signal, handleDownloadProgress)
-        : await soqaroApi.downloadQqMusicTrack(candidate.providerTrackId, "exhigh", timeoutCtrl.signal, handleDownloadProgress);
+        : await soqaroApi.downloadQqMusicTrack(candidate.providerTrackId, preferredQuality, timeoutCtrl.signal, handleDownloadProgress);
     const extension = extensionForImportedMimeType(source.contentType);
     onProgress?.({ loaded: source.blob.size, total: source.blob.size, percent: 100 });
     return {

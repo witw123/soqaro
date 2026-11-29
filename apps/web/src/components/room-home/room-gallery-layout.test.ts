@@ -49,22 +49,24 @@ function makeRoom(
 }
 
 describe("room-gallery-layout", () => {
-  it("prioritizes away room, then actively playing rooms, then online count", () => {
+  it("prioritizes away room, then higher online count, then actively playing rooms", () => {
     const idleCrowded = makeRoom("idle_crowded", { online: 20, playing: false });
     const playingSmall = makeRoom("playing_small", { online: 4, playing: true });
     const playingLarge = makeRoom("playing_large", { online: 12, playing: true });
+    const idleMedium = makeRoom("idle_medium", { online: 4, playing: false });
     const awayIdle = makeRoom("away_idle", { online: 1, playing: false });
 
     const sorted = sortCuratedRooms(
-      [idleCrowded, playingSmall, playingLarge, awayIdle],
+      [idleMedium, idleCrowded, playingSmall, playingLarge, awayIdle],
       "away_idle"
     );
 
     expect(sorted.map((item) => item.room.id)).toEqual([
       "away_idle",
+      "idle_crowded",
       "playing_large",
       "playing_small",
-      "idle_crowded"
+      "idle_medium"
     ]);
   });
 

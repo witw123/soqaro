@@ -11,6 +11,7 @@ import { MobileTrackActionsMenu, type MobileTrackAction } from "@/components/ui/
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { getAnchoredDialogAnchor, type AnchoredDialogAnchor } from "@/components/ui/anchored-dialog";
 import { MediaArtwork } from "@/components/ui/media-artwork";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import {
   PlayIcon,
   HeartIcon,
@@ -280,10 +281,13 @@ export function ProviderAlbumTrackTable({
                   {track.album ?? "未知专辑"}
                 </span>
 
-                {/* Duration */}
-                <span className="hidden sm:inline-block shrink-0 text-xs font-mono text-foreground-muted/60 tabular-nums px-2">
-                  {formatDuration(track.durationMs)}
-                </span>
+                {/* Duration & Quality */}
+                <div className="hidden sm:flex shrink-0 items-center gap-1.5 px-2">
+                  <TrackQualityTag track={track} />
+                  <span className="text-xs font-mono text-foreground-muted/60 tabular-nums">
+                    {formatDuration(track.durationMs)}
+                  </span>
+                </div>
 
                 {/* Action Buttons */}
                 {actions ? <TrackActions track={track} actions={actions} /> : null}

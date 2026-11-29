@@ -60,6 +60,7 @@ const apiMocks = vi.hoisted(() => ({
   }
 }));
 const metadataMocks = vi.hoisted(() => ({
+  readEmbeddedAudioMetadata: vi.fn().mockResolvedValue({ bitrate: 320_000, codec: "mp3" }),
   resolveLocalArtworkUrl: vi.fn().mockResolvedValue(null)
 }));
 const loudnessMocks = vi.hoisted(() => ({
@@ -105,6 +106,7 @@ function buildSummary(overrides: Record<string, unknown> = {}) {
     lyrics: null,
     provider: "netease" as const,
     providerTrackId: "123",
+    audioQuality: "exhigh" as const,
     mimeType: "audio/mpeg",
     durationMs: 1_000,
     sizeBytes: 5,
@@ -252,5 +254,27 @@ describe("provider playback cache lifecycle", () => {
     const record = await cacheProviderTrackForPlayback(buildTrack("netease"));
 
     expect(record.loudness?.gainDb).toBe(4);
+  });
+
+  it("re-downloads NetEase or QQ Music audio when the cached audioQuality differs from preferredAudioQuality", async () => {
+    const staleQualitySummary = buildSummary({ audioQuality: "standard" });
+    indexedDbMocks.listCachedLibraryTrackSummaries.mockResolvedValue([staleQualitySummary]);
+    indexedDbMocks.getLocalAudioCacheFileRecord.mockResolvedValue({
+      fileHash: "hash_1",
+      fileName: "Song [hash_1].mp3"
+    });
+    apiMocks.soqaroApi.downloadNeteaseTrack.mockResolvedValue({
+      blob: new Blob(["new-exhigh-audio"]),
+      contentType: "audio/mpeg"
+    });
+
+    await cacheProviderTrackForPlayback(buildTrack("netease"));
+
+    expect(apiMocks.soqaroApi.downloadNeteaseTrack).toHaveBeenCalledWith("123", "exhigh", undefined);
+    expect(indexedDbMocks.upsertCachedLibraryTrack).toHaveBeenCalledWith(
+      expect.objectContaining({
+        audioQuality: "exhigh"
+      })
+    );
   });
 });

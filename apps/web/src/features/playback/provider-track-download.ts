@@ -62,8 +62,9 @@ export async function downloadProviderTrackToLibrary(input: {
     throw new Error("请先在我的页面选择本地歌曲保存位置。");
   }
 
-  // Reuse the playback cache when it already holds the full audio.
-  const cachedRecord = await findCachedProviderPlaybackRecord(resolvedTrack).catch(() => null);
+  const preferredQuality = getAppSettings().playback.preferredAudioQuality;
+  // Reuse the playback cache when it already holds the matching quality audio.
+  const cachedRecord = await findCachedProviderPlaybackRecord(resolvedTrack, preferredQuality).catch(() => null);
   const cachedBlob = cachedRecord
     ? await loadLocalAudioFile(cachedRecord).catch(() => null)
     : null;
@@ -85,7 +86,6 @@ export async function downloadProviderTrackToLibrary(input: {
     translatedLyrics = cachedRecord.translatedLyrics ?? null;
     romanizedLyrics = cachedRecord.romanizedLyrics ?? null;
   } else {
-    const preferredQuality = getAppSettings().playback.preferredAudioQuality;
     const response = provider === "netease"
       ? await soqaroApi.downloadNeteaseTrack(providerTrackId, preferredQuality)
       : provider === "bilibili"

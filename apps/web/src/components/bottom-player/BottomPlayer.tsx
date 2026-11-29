@@ -16,6 +16,7 @@ import {
   type PendingSeek
 } from "./seek-state";
 import { ImmersivePlayerOverlay } from "./ImmersivePlayerOverlay";
+import { canAdjustAudioQualityForTrack, resolveTrackQualityDisplay } from "@/lib/domain/track-quality";
 import { useScreenWakeLock, useSystemMediaTransport } from "@/features/playback/system-media-bridge";
 import {
   installBrowserMediaSessionActionHandlers,
@@ -593,6 +594,8 @@ function BottomPlayerBase({
         isPlaying={isPlaying}
         canControlPlayback={playerControlsEnabled}
         canSeekPlayback={canSeekPlayback && playerControlsEnabled}
+        canAdjustAudioQuality={canAdjustAudioQualityForTrack(currentTrack)}
+        currentTrackQualityLabel={resolveTrackQualityDisplay(currentTrack)?.label ?? null}
         playbackTrackId={playback?.currentTrackId}
         title={title}
         artist={artist}

@@ -8,6 +8,7 @@ import { getAnchoredDialogAnchor } from "@/components/ui/anchored-dialog";
 import { FavoriteTrackButton } from "@/components/ui/FavoriteTrackButton";
 import { Button } from "@/components/ui/button";
 import { TrackContextMenu, type ContextMenuItem } from "@/components/ui/TrackContextMenu";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import {
   Artwork,
   Icon,
@@ -196,11 +197,12 @@ export function SongsResults({
                           </button>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-foreground-muted truncate">
+                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-foreground-muted min-w-0">
                         <span className="truncate">{track.artist}</span>
                         {track.album ? (
                           <span className="truncate max-w-[120px] text-foreground-muted/70">/ {track.album}</span>
                         ) : null}
+                        <TrackQualityTag track={track} />
                       </div>
                     </div>
 
@@ -295,7 +297,7 @@ export function SongsResults({
 
                   {/* Desktop Grid Layout */}
                   <div
-                    className="hidden cursor-pointer md:grid md:grid-cols-[38px_minmax(0,1.4fr)_minmax(120px,0.75fr)_minmax(140px,1fr)_80px_140px] md:items-center md:gap-3 md:px-4 md:py-2.5 min-h-[48px]"
+                    className="hidden cursor-pointer md:grid md:grid-cols-[38px_minmax(0,1.4fr)_minmax(120px,0.75fr)_minmax(140px,1fr)_120px_140px] md:items-center md:gap-3 md:px-4 md:py-2.5 min-h-[48px]"
                     onClick={() => {
                       if (onPlay && pending === null) {
                         void onPlay(track);
@@ -340,7 +342,10 @@ export function SongsResults({
 
                     <span className="truncate text-xs text-foreground-muted">{track.artist}</span>
                     <TrackAlbumLink className="truncate text-xs text-foreground-muted/70 hover:text-foreground" onAlbum={onAlbum} pending={pending} track={track} />
-                    <span className="text-xs font-mono tabular-nums text-foreground-muted/50">{formatDuration(track.durationMs)}</span>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <TrackQualityTag track={track} />
+                      <span className="text-xs font-mono tabular-nums text-foreground-muted/50">{formatDuration(track.durationMs)}</span>
+                    </div>
 
                     <div
                       className="flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150"

@@ -10,6 +10,9 @@ import {
   saveCachedAudioFileToLocalDirectory
 } from "@/features/library/local-audio-storage";
 import { resolveLocalArtworkUrl } from "@/features/library/audio-metadata";
+import { readEmbeddedAudioMetadata } from "@/features/library/audio-metadata";
+import { isQualityAdjustableProvider } from "@/lib/domain/track-quality";
+import type { AudioQualityPreference } from "@/features/settings/settings-store";
 import {
   deleteCachedLibraryTrack,
   deleteCachedLibraryTrackFile,
@@ -40,11 +43,11 @@ export async function cacheProviderTrackForPlayback(
   signal?: AbortSignal
 ): Promise<LocalPlaylistTrackRecord> {
   signal?.throwIfAborted();
-  const existingCache = await findReusableProviderPlaybackCache(track);
+  const preferredQuality = getAppSettings().playback.preferredAudioQuality;
+  const existingCache = await findReusableProviderPlaybackCache(track, preferredQuality);
   signal?.throwIfAborted();
   if (existingCache) return existingCache;
 
-  const preferredQuality = getAppSettings().playback.preferredAudioQuality;
   const { response, actualTrack } = await downloadTrackWithFallback({
     track,
     preferredQuality,
@@ -54,6 +57,8 @@ export async function cacheProviderTrackForPlayback(
   const fileHash = await hashAudioBlob(response.blob);
   signal?.throwIfAborted();
   const mimeType = normalizeLocalAudioMimeType(response.contentType || response.blob.type);
+  const embeddedMetadata = await readEmbeddedAudioMetadata(response.blob).catch(() => null);
+  const audioQuality = isQualityAdjustableProvider(track.provider) ? preferredQuality : null;
   await upsertCachedLibraryTrack({
     fileHash,
     title: track.title,
@@ -65,6 +70,9 @@ export async function cacheProviderTrackForPlayback(
     romanizedLyrics: null,
     provider: actualTrack.provider,
     providerTrackId: actualTrack.providerTrackId,
+    audioQuality,
+    bitrate: embeddedMetadata?.bitrate ?? null,
+    codec: embeddedMetadata?.codec ?? null,
     mimeType,
     durationMs: track.durationMs,
     sizeBytes: response.blob.size,
@@ -101,6 +109,9 @@ export async function cacheProviderTrackForPlayback(
     fileHash,
     fileName: null,
     sizeBytes: response.blob.size,
+    bitrate: embeddedMetadata?.bitrate ?? null,
+    codec: embeddedMetadata?.codec ?? null,
+    audioQuality,
     mimeType,
     lyrics: null,
     translatedLyrics: null,
@@ -141,8 +152,11 @@ async function completePlaybackMetadata(track: ProviderTrack, file: Blob, fileHa
 }
 
 /** Look up an existing playback-cache entry for a provider track without downloading anything. */
-export async function findCachedProviderPlaybackRecord(track: ProviderTrack): Promise<LocalPlaylistTrackRecord | null> {
-  return findReusableProviderPlaybackCache(track);
+export async function findCachedProviderPlaybackRecord(
+  track: ProviderTrack,
+  preferredQuality?: AudioQualityPreference
+): Promise<LocalPlaylistTrackRecord | null> {
+  return findReusableProviderPlaybackCache(track, preferredQuality);
 }
 
 /** Remove one provider playback cache unless it has become a saved local file. */
@@ -232,11 +246,16 @@ export async function cleanupProviderTrackPlaybackCache() {
   return removedBrowserHashes.length;
 }
 
-async function findReusableProviderPlaybackCache(track: ProviderTrack) {
+async function findReusableProviderPlaybackCache(
+  track: ProviderTrack,
+  preferredQuality?: AudioQualityPreference
+) {
   const summaries = await listCachedLibraryTrackSummaries().catch(() => []);
+  const requiresQualityMatch = Boolean(preferredQuality && isQualityAdjustableProvider(track.provider));
   const summary = summaries.find((candidate) =>
     candidate.provider === track.provider &&
-    candidate.providerTrackId === track.providerTrackId
+    candidate.providerTrackId === track.providerTrackId &&
+    (!requiresQualityMatch || candidate.audioQuality === preferredQuality)
   );
   if (!summary) return null;
 
@@ -251,6 +270,9 @@ async function findReusableProviderPlaybackCache(track: ProviderTrack) {
     fileHash: summary.fileHash,
     fileName: localCacheFile?.fileName ?? null,
     sizeBytes: summary.sizeBytes,
+    bitrate: summary.bitrate ?? null,
+    codec: summary.codec ?? null,
+    audioQuality: summary.audioQuality ?? null,
     mimeType: summary.mimeType,
     artworkUrl: summary.artworkUrl ?? track.artworkUrl,
     lyrics: summary.lyrics ?? null,

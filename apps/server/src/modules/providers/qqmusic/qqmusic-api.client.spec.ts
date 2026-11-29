@@ -170,6 +170,20 @@ describe("QqMusicApiClient", () => {
     await expect(client.getAudioUrl({ trackId: "song-mid", quality: "exhigh", cookie: "secret" })).resolves.toEqual({ url: "http://aqqmusic.tc.qq.com/song.mp3" });
     await expect(client.getAudioUrl({ trackId: "song-mid", quality: "high", cookie: "secret" })).resolves.toEqual({ url: "https://aqqmusic.tc.qq.com/song.mp3" });
     await expect(client.getAudioUrl({ trackId: "song-mid", quality: "standard", cookie: "secret" })).resolves.toEqual({ url: "https://aqqmusic.tc.qq.com/song.mp3" });
+    expect(mockedGetMusicPlay.mock.calls.map(([arg]) => arg.params.quality)).toEqual(["320", "128", "128"]);
+
+    mockedGetMusicPlay.mockResolvedValueOnce({
+      status: 200,
+      body: { data: { playUrl: { "song-mid": { url: "https://aqqmusic.tc.qq.com/song.flac" } } } }
+    } as never);
+    await expect(client.getAudioUrl({ trackId: "song-mid", quality: "lossless", cookie: "secret" })).resolves.toEqual({
+      url: "https://aqqmusic.tc.qq.com/song.flac"
+    });
+    expect(mockedGetMusicPlay).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        params: expect.objectContaining({ quality: "flac" })
+      })
+    );
   });
 
   it("detects an expired QQ login from the profile response", async () => {

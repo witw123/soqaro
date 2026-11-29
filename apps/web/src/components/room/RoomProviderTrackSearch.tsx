@@ -12,6 +12,7 @@ import type {
 } from "@soqaro/shared";
 import { SearchSuggestions, type SearchSuggestionItem } from "@/components/provider-search";
 import { SearchBar } from "@/components/ui/search-bar";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import { toProviderImportErrorMessage } from "@/features/upload/upload-import-helpers";
@@ -765,6 +766,7 @@ export function RoomProviderTrackSearch({
                 <div className="mt-0.5 flex items-center gap-2 text-xs text-foreground-muted/70">
                   <span className="font-mono">{formatDuration(track.durationMs)}</span>
                   <span className="capitalize">{track.provider === "netease" ? "网易云" : track.provider === "qqmusic" ? "QQ 音乐" : "哔哩哔哩"}</span>
+                  <TrackQualityTag track={track} />
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">

@@ -16,6 +16,7 @@ import {
   search,
   song_detail,
   song_url,
+  song_url_v1,
   search_suggest,
   search_hot
 } from "@neteasecloudmusicapienhanced/api";
@@ -216,8 +217,29 @@ export class NeteaseApiClient {
     });
   }
 
-  async getAudioUrl(input: { trackId: string; bitrate: number; cookie: string }) {
+  async getAudioUrl(input: {
+    trackId: string;
+    bitrate: number;
+    level?: "standard" | "exhigh" | "lossless" | "hires";
+    cookie: string;
+  }) {
     return this.call(async () => {
+      if (input.level && typeof song_url_v1 === "function") {
+        try {
+          const v1Request = withProviderOptions({
+            id: input.trackId,
+            level: input.level as Parameters<typeof song_url_v1>[0]["level"],
+            cookie: input.cookie
+          }, this.requestTimeoutMs());
+          const v1Response = (await song_url_v1(v1Request)) as NeteaseApiResponse;
+          const v1Body = parseBody(neteaseAudioUrlBodySchema, v1Response.body);
+          if (v1Body.code === 200 && v1Body.data?.some((entry) => Boolean(entry.url))) {
+            return v1Body;
+          }
+        } catch {
+          // Fall back cleanly to legacy song_url if v1 endpoint is unavailable for this track.
+        }
+      }
       const request = withProviderOptions({
         id: input.trackId,
         br: input.bitrate,

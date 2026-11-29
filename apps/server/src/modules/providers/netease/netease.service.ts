@@ -471,12 +471,17 @@ export class NeteaseService {
     quality: NeteaseQuality
   ) {
     const cookie = await this.getOptionalCookie(userId);
-    const bitrates = this.bitratesForQuality(quality);
+    const qualityCandidates = this.bitratesForQuality(quality);
     let audio: { url: string; type?: string | null; isTrial?: boolean } | null = null;
     let sawTrialOnly = false;
-    for (const candidateBitrate of bitrates) {
+    for (const candidateQuality of qualityCandidates) {
       const response = await this.callProvider(userId, () =>
-        this.api.getAudioUrl({ trackId, bitrate: candidateBitrate, cookie })
+        this.api.getAudioUrl({
+          trackId,
+          bitrate: candidateQuality.bitrate,
+          ...(candidateQuality.level ? { level: candidateQuality.level } : {}),
+          cookie
+        })
       );
       const candidate = readAudioRecord(response);
       if (candidate?.url) {
@@ -740,17 +745,44 @@ export class NeteaseService {
       : "exhigh";
   }
 
-  private bitratesForQuality(quality: NeteaseQuality): number[] {
-    if (quality === "hires" || quality === "lossless") {
-      return [999_000, 320_000, 192_000, 128_000];
+  private bitratesForQuality(quality: NeteaseQuality): Array<{
+    level?: "standard" | "exhigh" | "lossless" | "hires";
+    bitrate: number;
+  }> {
+    if (quality === "hires") {
+      return [
+        { level: "hires", bitrate: 999_000 },
+        { level: "lossless", bitrate: 999_000 },
+        { level: "exhigh", bitrate: 320_000 },
+        { bitrate: 192_000 },
+        { level: "standard", bitrate: 128_000 }
+      ];
+    }
+    if (quality === "lossless") {
+      return [
+        { level: "lossless", bitrate: 999_000 },
+        { level: "exhigh", bitrate: 320_000 },
+        { bitrate: 192_000 },
+        { level: "standard", bitrate: 128_000 }
+      ];
     }
     if (quality === "exhigh") {
-      return [320_000, 192_000, 128_000];
+      return [
+        { level: "exhigh", bitrate: 320_000 },
+        { bitrate: 192_000 },
+        { level: "standard", bitrate: 128_000 }
+      ];
     }
     if (quality === "high") {
-      return [192_000, 128_000];
+      return [
+        { bitrate: 192_000 },
+        { level: "standard", bitrate: 128_000 }
+      ];
     }
-    return [128_000, 192_000];
+    return [
+      { level: "standard", bitrate: 128_000 },
+      { bitrate: 192_000 }
+    ];
   }
 
   private requestTimeoutMs() {

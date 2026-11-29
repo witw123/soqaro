@@ -143,7 +143,12 @@ export class QqMusicApiClient {
   }
   async getAudioUrl(input: { trackId: string; quality: QqMusicQuality; cookie: string }) {
     return this.call(async () => {
-      const quality = input.quality === "standard" ? "128" : input.quality === "high" ? "320" : "flac";
+      const quality =
+        input.quality === "lossless" || input.quality === "hires"
+          ? "flac"
+          : input.quality === "exhigh"
+            ? "320"
+            : "128";
       const response = await getMusicPlay({ params: { songmid: input.trackId, quality, resType: "play" }, option: { headers: { Cookie: input.cookie } } });
       assertProviderStatus(response.status);
       const url = readPlayUrl(response.body, input.trackId);

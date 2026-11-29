@@ -21,6 +21,7 @@ import { appSettingsChangeEvent, getAppSettings, updateAppSettings } from "@/fea
 import { usePlayerStyle } from "@/features/settings/use-player-style";
 import { FavoriteTrackButton } from "@/components/ui/FavoriteTrackButton";
 import { QualityBadge, PlaybackModeIcon } from "./bottom-player-layout";
+import { canAdjustAudioQualityForTrack, resolveTrackQualityDisplay } from "@/lib/domain/track-quality";
 
 type ImmersivePlayerOverlayProps = {
   roomId?: string | null;
@@ -507,7 +508,12 @@ function MobileImmersivePlayer({
           />
           <div className="mt-2 grid grid-cols-3 items-center text-xs tabular-nums text-white/58">
             <span>{formatDuration(positionMs)}</span>
-            <QualityBadge variant="capsule" popoverPlacement="center" />
+            <QualityBadge
+              canAdjust={canAdjustAudioQualityForTrack(currentTrack)}
+              fallbackLabel={resolveTrackQualityDisplay(currentTrack)?.label ?? null}
+              variant="capsule"
+              popoverPlacement="center"
+            />
             <span className="justify-self-end">-{formatDuration(Math.max(0, durationMs - positionMs))}</span>
           </div>
         </div>

@@ -17,14 +17,7 @@ import {
 } from "@/lib/network/soqaro-api";
 import { Button } from "@/components/ui/button";
 import { SearchBar } from "@/components/ui/search-bar";
-
-const qualityLabels = {
-  standard: "标准",
-  high: "高品",
-  exhigh: "极高",
-  lossless: "无损",
-  hires: "Hi-Res"
-} as const;
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 
 const accessLabels = {
   free: "免费",
@@ -369,7 +362,6 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
               {results.map((track) => {
                 const isImporting = pendingAction === `import:${track.providerTrackId}`;
                 const accessLabel = track.access === "unknown" ? null : accessLabels[track.access];
-                const qualityLabel = track.quality ? qualityLabels[track.quality] : "标准";
                 return (
                   <article
                     className="flex min-h-[76px] min-w-0 flex-col gap-3 bg-background/40 px-3 py-3 transition-colors hover:bg-surface-hover/60 sm:flex-row sm:items-center sm:justify-between"
@@ -385,7 +377,7 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
                       </p>
                       <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground-muted">
                         {accessLabel ? <span className="rounded bg-accent/10 px-1.5 py-0.5 text-accent">{accessLabel}</span> : null}
-                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5">{qualityLabel}</span>
+                        <TrackQualityTag track={track} />
                       </p>
                     </div>
                     {onImportTrack ? (

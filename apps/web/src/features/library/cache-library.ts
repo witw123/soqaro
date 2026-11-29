@@ -44,7 +44,8 @@ type CacheLibraryTrackUpsertInput = {
     | "sizeBytes"
     | "fileHash"
     | "ownerNickname"
-  > & Partial<Pick<TrackMeta, "album" | "artworkUrl" | "sourceType" | "sourceRef" | "loudness">> & {
+  > & Partial<Pick<TrackMeta, "album" | "artworkUrl" | "sourceType" | "sourceRef" | "loudness" | "bitrate" | "codec">> & {
+    audioQuality?: "standard" | "high" | "exhigh" | "lossless" | "hires" | null;
     lyrics?: string | null;
     translatedLyrics?: string | null;
     romanizedLyrics?: string | null;
@@ -64,6 +65,9 @@ export type CacheLibraryTrackUpsertRecord = {
   romanizedLyrics?: string | null;
   provider?: "netease" | "qqmusic" | "bilibili" | "alist" | "local_upload";
   providerTrackId?: string | null;
+  audioQuality?: "standard" | "high" | "exhigh" | "lossless" | "hires" | null;
+  bitrate?: number | null;
+  codec?: string | null;
   mimeType: string;
   durationMs: number;
   sizeBytes: number;
@@ -142,6 +146,9 @@ export function buildCachedLibraryTrackUpsertRecord(
         }
       : {}),
     ...(input.track.loudness ? { loudness: input.track.loudness } : {}),
+    ...(input.track.audioQuality !== undefined ? { audioQuality: input.track.audioQuality } : {}),
+    ...(input.track.bitrate !== undefined ? { bitrate: input.track.bitrate } : {}),
+    ...(input.track.codec !== undefined ? { codec: input.track.codec } : {}),
     ...(input.track.lyrics !== undefined ? { lyrics: input.track.lyrics } : {}),
     ...(input.track.translatedLyrics !== undefined ? { translatedLyrics: input.track.translatedLyrics } : {}),
     ...(input.track.romanizedLyrics !== undefined ? { romanizedLyrics: input.track.romanizedLyrics } : {}),

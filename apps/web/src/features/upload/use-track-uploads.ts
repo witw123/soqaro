@@ -26,6 +26,7 @@ import {
   toCachedLibraryFile
 } from "@/features/library/cache-library";
 import { resolveProviderTrackSource } from "@/features/library/provider-track-identity";
+import { getAppSettings } from "@/features/settings/settings-store";
 import {
   buildLocalAudioFileName,
   chooseLocalAudioDirectory,
@@ -313,11 +314,12 @@ export function useTrackUploads(options: {
             ? "哔哩哔哩"
             : "QQ 音乐";
         setStatusMessage(`正在从${providerName}下载《${track.title}》...`);
+        const preferredQuality = getAppSettings().playback.preferredAudioQuality;
         const downloaded = track.sourceRef.provider === "netease"
-          ? await soqaroApi.downloadNeteaseTrack(track.sourceRef.trackId, "exhigh")
+          ? await soqaroApi.downloadNeteaseTrack(track.sourceRef.trackId, preferredQuality)
           : track.sourceRef.provider === "bilibili"
             ? await soqaroApi.downloadBilibiliTrack(track.sourceRef.trackId)
-            : await soqaroApi.downloadQqMusicTrack(track.sourceRef.trackId, "exhigh");
+            : await soqaroApi.downloadQqMusicTrack(track.sourceRef.trackId, preferredQuality);
         const downloadedMimeType = normalizeLocalAudioMimeType(downloaded.contentType);
         file = new File(
           [downloaded.blob],

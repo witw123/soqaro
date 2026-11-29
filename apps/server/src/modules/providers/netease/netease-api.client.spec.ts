@@ -11,6 +11,7 @@ import {
   search,
   song_detail,
   song_url,
+  song_url_v1,
 } from "@neteasecloudmusicapienhanced/api";
 import { NeteaseApiClient } from "./netease-api.client";
 
@@ -27,7 +28,8 @@ jest.mock("@neteasecloudmusicapienhanced/api", () => ({
   album: jest.fn(),
   search: jest.fn(),
   song_detail: jest.fn(),
-  song_url: jest.fn()
+  song_url: jest.fn(),
+  song_url_v1: jest.fn()
 }));
 
 const mockedLoginQrCheck = login_qr_check as jest.MockedFunction<typeof login_qr_check>;
@@ -37,6 +39,7 @@ const mockedLoginStatus = login_status as jest.MockedFunction<typeof login_statu
 const mockedSearch = search as jest.MockedFunction<typeof search>;
 const mockedSongDetail = song_detail as jest.MockedFunction<typeof song_detail>;
 const mockedSongUrl = song_url as jest.MockedFunction<typeof song_url>;
+const mockedSongUrlV1 = song_url_v1 as jest.MockedFunction<typeof song_url_v1>;
 const mockedLyricNew = lyric_new as jest.MockedFunction<typeof lyric_new>;
 const mockedPlaylistDetail = playlist_detail as jest.MockedFunction<typeof playlist_detail>;
 const mockedPlaylistTrackAll = playlist_track_all as jest.MockedFunction<typeof playlist_track_all>;
@@ -241,6 +244,20 @@ describe("NeteaseApiClient", () => {
         code: 200,
         data: [{ type: "mp3" }]
       });
+
+    mockedSongUrlV1.mockResolvedValueOnce({
+      status: 200,
+      body: { code: 200, data: [{ url: "https://m10.music.126.net/song.flac", type: "flac" }] },
+      cookie: []
+    } as never);
+    await expect(client.getAudioUrl({ trackId: "7", bitrate: 999_000, level: "hires", cookie: "secret" }))
+      .resolves.toMatchObject({
+        code: 200,
+        data: [{ type: "flac" }]
+      });
+    expect(mockedSongUrlV1).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "7", level: "hires", cookie: "secret" })
+    );
   });
 
   it("reads lyric, user playlist, playlist detail, and album payloads", async () => {

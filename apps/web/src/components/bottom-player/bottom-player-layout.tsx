@@ -22,6 +22,8 @@ type LayoutProps = {
   isPlaying: boolean;
   canControlPlayback: boolean;
   canSeekPlayback: boolean;
+  canAdjustAudioQuality?: boolean;
+  currentTrackQualityLabel?: string | null;
   playbackTrackId: string | null | undefined;
   title: string;
   artist: string;
@@ -587,6 +589,8 @@ const AUDIO_QUALITY_OPTIONS: Array<{
 
 export function QualityBadge({
   quality,
+  canAdjust = true,
+  fallbackLabel = null,
   variant = "default",
   popoverPlacement = "right",
   className = "",
@@ -594,6 +598,8 @@ export function QualityBadge({
   accentSoft = "rgba(0, 148, 255, 0.16)"
 }: {
   quality?: string | null;
+  canAdjust?: boolean;
+  fallbackLabel?: string | null;
   variant?: "default" | "capsule";
   popoverPlacement?: "right" | "center";
   className?: string;
@@ -610,6 +616,7 @@ export function QualityBadge({
     AUDIO_QUALITY_OPTIONS.find((opt) => opt.value === "exhigh")!;
 
   const handleSelect = (val: AudioQualityPreference) => {
+    if (!canAdjust) return;
     updateAppSettings({
       playback: {
         preferredAudioQuality: val
@@ -619,22 +626,41 @@ export function QualityBadge({
   };
 
   const isCapsule = variant === "capsule";
+  const displayLabel = canAdjust ? currentOption.badge : (fallbackLabel ?? "不可调");
+  const triggerTitle = canAdjust ? "点击切换网易云 / QQ 音乐首选音质" : "仅网易云音乐与 QQ 音乐支持调整音质";
 
   return (
-    <Popover open={isOpen} onOpenChange={setIsOpen}>
+    <Popover
+      open={canAdjust && isOpen}
+      onOpenChange={(nextOpen) => {
+        if (!canAdjust) {
+          setIsOpen(false);
+          return;
+        }
+        setIsOpen(nextOpen);
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={`音频音质设置：当前${currentOption.label}`}
-          aria-expanded={isOpen}
-          title="点击切换首选音质"
+          disabled={!canAdjust}
+          aria-disabled={!canAdjust}
+          aria-label={canAdjust ? `音频音质设置：当前${currentOption.label}` : `当前歌曲音质：${displayLabel}（仅网易云和 QQ 音乐可调整）`}
+          aria-expanded={canAdjust ? isOpen : false}
+          title={triggerTitle}
           className={
             isCapsule
-              ? `inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-white/[0.12] px-2.5 text-xs font-medium leading-none text-white/80 active:scale-95 transition-all select-none hover:bg-white/[0.18] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${className}`
-              : `inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium leading-none text-foreground-muted select-none transition-colors cursor-pointer hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-95 ${className}`
+              ? `inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-white/[0.12] px-2.5 text-xs font-medium leading-none text-white/80 transition-all select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${
+                  canAdjust ? "active:scale-95 hover:bg-white/[0.18] hover:text-white cursor-pointer" : "opacity-50 cursor-not-allowed"
+                } ${className}`
+              : `inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium leading-none text-foreground-muted select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  canAdjust
+                    ? "cursor-pointer hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] active:scale-95"
+                    : "opacity-45 cursor-not-allowed"
+                } ${className}`
           }
           style={
-            isCapsule
+            isCapsule || !canAdjust
               ? undefined
               : ({
                   "--hover-color": accentColor,
@@ -648,21 +674,23 @@ export function QualityBadge({
                 } as CSSProperties)
           }
         >
-          <span className="leading-none">{currentOption.badge}</span>
-          <svg
-            width={10}
-            height={10}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={`opacity-60 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
-            aria-hidden="true"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
+          <span className="leading-none">{displayLabel}</span>
+          {canAdjust ? (
+            <svg
+              width={10}
+              height={10}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`opacity-60 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          ) : null}
         </button>
       </PopoverTrigger>
 
@@ -670,10 +698,11 @@ export function QualityBadge({
         side="top"
         align={popoverPlacement === "center" ? "center" : "end"}
         sideOffset={8}
-        className="light-popover-surface w-48 rounded-xl border border-surface-border bg-background-secondary p-1.5 shadow-lg"
+        className="light-popover-surface w-52 rounded-xl border border-surface-border bg-background-secondary p-1.5 shadow-lg"
       >
-        <div className="px-2 py-1 text-xs font-medium text-foreground-muted">
-          音质偏好
+        <div className="flex items-center justify-between px-2 py-1 text-xs text-foreground-muted">
+          <span className="font-medium">音质偏好</span>
+          <span className="text-foreground-muted/75">网易云 / QQ</span>
         </div>
         <div className="space-y-0.5">
           {AUDIO_QUALITY_OPTIONS.map((opt) => {
@@ -730,6 +759,8 @@ export function DesktopBottomPlayerLayout({
   isPlaying,
   canControlPlayback,
   canSeekPlayback,
+  canAdjustAudioQuality = true,
+  currentTrackQualityLabel = null,
   playbackTrackId,
   title,
   artist,
@@ -945,6 +976,8 @@ export function DesktopBottomPlayerLayout({
           </span>
         ) : null}
         <QualityBadge
+          canAdjust={canAdjustAudioQuality}
+          fallbackLabel={currentTrackQualityLabel}
           accentColor={artworkAccent}
           accentSoft={artworkAccentSoft}
         />

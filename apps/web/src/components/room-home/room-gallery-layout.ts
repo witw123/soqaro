@@ -322,8 +322,8 @@ export function isRoomActivelyPlaying(item: RoomDirectoryItem): boolean {
 /**
  * Deterministic curatorial ranking:
  * 1. Away room currently synced in background (immediate return path)
- * 2. Actively playing / broadcasting rooms before idle rooms
- * 3. Higher online listener count
+ * 2. Higher online listener count
+ * 3. Actively playing / broadcasting rooms before idle rooms
  * 4. Deeper active queue / pending request activity as tie-breaker
  */
 export function sortCuratedRooms(
@@ -335,13 +335,13 @@ export function sortCuratedRooms(
     const rightIsAway = Boolean(awayRoomId && right.room.id === awayRoomId);
     if (leftIsAway !== rightIsAway) return leftIsAway ? -1 : 1;
 
-    const leftActive = isRoomActivelyPlaying(left);
-    const rightActive = isRoomActivelyPlaying(right);
-    if (leftActive !== rightActive) return leftActive ? -1 : 1;
-
     const onlineDiff =
       right.room.directoryOnlineMemberCount - left.room.directoryOnlineMemberCount;
     if (onlineDiff !== 0) return onlineDiff;
+
+    const leftActive = isRoomActivelyPlaying(left);
+    const rightActive = isRoomActivelyPlaying(right);
+    if (leftActive !== rightActive) return leftActive ? -1 : 1;
 
     const activityLeft =
       left.room.directoryQueueDepth + left.room.directoryPendingRequestCount;

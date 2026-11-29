@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { AuthSession, RoomSnapshot } from "@soqaro/shared";
 import { soqaroApi, type RoomActivitySummary } from "@/lib/network/soqaro-api";
 import { getOnlineMemberCount } from "@/lib/domain/soqaro-ui";
+import { useWorkspacePageActive } from "@/features/workspace/page-activity";
 import {
   UsersIcon,
   HeartIcon,
@@ -16,6 +17,7 @@ import {
 import { roomTypeLabel } from "./room-home-types";
 
 export function RoomCenterOverview({ activeSession }: { activeSession: AuthSession }) {
+  const pageActive = useWorkspacePageActive();
   const [showAllOwned, setShowAllOwned] = useState(false);
   const [showAllRecent, setShowAllRecent] = useState(false);
 
@@ -29,7 +31,11 @@ export function RoomCenterOverview({ activeSession }: { activeSession: AuthSessi
       ]);
       return { owned, recent, stats: nextStats };
     },
-    staleTime: 30 * 1000
+    enabled: pageActive,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: pageActive ? 5_000 : false
   });
 
   const ownedRooms = data?.owned ?? [];

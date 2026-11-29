@@ -52,4 +52,37 @@ describe("retained page query lifecycle", () => {
       client.clear();
     }
   });
+
+  it("refetches staleTime=0 room directory immediately when returning to the active page", async () => {
+    const client = new QueryClient();
+    const queryKey = ["rooms", "user"];
+    let count = 1;
+    const queryFn = vi.fn(async () => [{ roomId: "r-1", online: count }]);
+    const options = {
+      queryKey,
+      queryFn,
+      staleTime: 0,
+      enabled: true
+    };
+    const observer = new QueryObserver(client, options);
+    const stop = observer.subscribe(() => {});
+    try {
+      await vi.waitFor(() => {
+        expect(queryFn).toHaveBeenCalledTimes(1);
+        expect(observer.getCurrentResult().data).toEqual([{ roomId: "r-1", online: 1 }]);
+      });
+
+      observer.setOptions({ ...options, enabled: false });
+      count = 0;
+      observer.setOptions({ ...options, enabled: true });
+
+      await vi.waitFor(() => {
+        expect(queryFn).toHaveBeenCalledTimes(2);
+        expect(observer.getCurrentResult().data).toEqual([{ roomId: "r-1", online: 0 }]);
+      });
+    } finally {
+      stop();
+      client.clear();
+    }
+  });
 });

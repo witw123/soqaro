@@ -817,9 +817,16 @@ function notifyMemberPresenceChanges(input: {
     void input.requestRoomSnapshotResyncRef.current("subscribe-ack", input.roomId);
   });
 
+  const handlePageHide = (event: PageTransitionEvent) => {
+    if (event.persisted) return;
+    socket.disconnect();
+  };
+  window.addEventListener("pagehide", handlePageHide);
+
   subscribeToRoom();
 
   return () => {
+    window.removeEventListener("pagehide", handlePageHide);
     clearSubscribeTimers();
     stopClockCalibrationInterval();
     input.stopPresenceHeartbeat();

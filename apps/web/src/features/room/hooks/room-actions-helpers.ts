@@ -65,6 +65,10 @@ export async function runBestEffortRoomLeave(input: {
   roomId: string;
   leaveRemote: (roomId: string) => Promise<unknown>;
   completeLocalExit: () => Promise<void> | void;
+  onRemoteSettled?: (outcome: {
+    remoteStatus: "confirmed" | "failed";
+    remoteError: unknown;
+  }) => Promise<void> | void;
   remoteWaitMs?: number;
 }) {
   const remoteLeave = Promise.resolve()
@@ -76,7 +80,11 @@ export async function runBestEffortRoomLeave(input: {
     .catch((error) => ({
       remoteStatus: "failed" as const,
       remoteError: error
-    }));
+    }))
+    .then(async (outcome) => {
+      await input.onRemoteSettled?.(outcome);
+      return outcome;
+    });
 
   await input.completeLocalExit();
 

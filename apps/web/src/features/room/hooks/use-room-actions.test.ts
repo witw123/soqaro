@@ -249,6 +249,37 @@ describe("runBestEffortRoomLeave", () => {
       vi.useRealTimers();
     }
   });
+
+  it("invokes onRemoteSettled only after the remote leave request settles", async () => {
+    const events: string[] = [];
+    let resolveLeave!: () => void;
+    const leavePromise = new Promise<void>((resolve) => {
+      resolveLeave = resolve;
+    });
+
+    const resultPromise = runBestEffortRoomLeave({
+      roomId: "room_1",
+      leaveRemote: () => leavePromise.then(() => {
+        events.push("remote-resolved");
+      }),
+      completeLocalExit: () => {
+        events.push("local-exit");
+      },
+      onRemoteSettled: (outcome) => {
+        events.push(`settled:${outcome.remoteStatus}`);
+      },
+      remoteWaitMs: 10
+    });
+
+    const outcome = await resultPromise;
+    expect(outcome).toEqual({ remoteStatus: "pending", remoteError: null });
+    expect(events).toEqual(["local-exit"]);
+
+    resolveLeave();
+    await vi.waitFor(() => {
+      expect(events).toEqual(["local-exit", "remote-resolved", "settled:confirmed"]);
+    });
+  });
 });
 
 describe("resolvePlaybackMutationPreflight", () => {

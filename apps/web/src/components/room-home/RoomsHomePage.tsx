@@ -100,8 +100,10 @@ export function RoomsHomePage({
     queryKey: ["rooms", activeSession?.userId ?? null],
     queryFn: ({ signal }) => soqaroApi.listRooms(signal),
     enabled: hydrated && queryActive,
-    staleTime: 10_000,
-    refetchInterval: queryActive ? 10_000 : false
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: queryActive ? 3_000 : false
   });
   const rawAvailableRooms = roomsQuery.data ?? emptyRooms;
   const availableRoomsRef = useRef<RoomDirectoryItem[]>(emptyRooms);
@@ -252,6 +254,8 @@ export function RoomsHomePage({
         clearAwayRoomId();
       }
       window.localStorage.setItem(lastRoomStorageKey, snapshot.room.id);
+      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      void queryClient.invalidateQueries({ queryKey: ["room-center-overview"] });
       await awaitRoomRuntimePrewarm();
       runRoomViewTransition(
         "room-enter",
@@ -284,6 +288,8 @@ export function RoomsHomePage({
     prewarmRoomRuntimeChunk();
     try {
       const joined = await soqaroApi.joinRoomByCode(code.trim(), password);
+      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      void queryClient.invalidateQueries({ queryKey: ["room-center-overview"] });
       await prepareRoomJoinHandoff(joined, {
         lastRoomStorageKey,
         prefetchRoom: () => handlePrewarmRoom(joined.roomId)

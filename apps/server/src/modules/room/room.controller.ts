@@ -103,7 +103,7 @@ export class RoomController {
     await this.abuseProtection?.enforce("room:list", [
       { name: "ip", value: ipAddress },
       { name: "user", value: userId }
-    ], { limit: 60, windowMs: 60 * 1000 });
+    ], { limit: 120, windowMs: 60 * 1000 });
     return this.roomService.listRoomDirectoryForSession(userId);
   }
 

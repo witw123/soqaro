@@ -326,6 +326,8 @@ export function useRoomActions({
           closeDesktopLyricsNative();
           resetRealtimePeer();
           window.localStorage.removeItem(lastRoomStorageKey);
+        },
+        onRemoteSettled: () => {
           void refreshAvailableRooms().catch(() => undefined);
         }
       });

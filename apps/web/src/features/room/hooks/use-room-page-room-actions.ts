@@ -103,9 +103,11 @@ export function useRoomPageRoomActions({
     try {
       const rooms = await soqaroApi.listRooms();
       queryClient.setQueryData(["rooms", activeSession?.userId ?? null], rooms);
+      void queryClient.invalidateQueries({ queryKey: ["room-center-overview"] });
       setAvailableRooms(filterOpenPublicRooms(rooms));
     } catch {
       setAvailableRooms([]);
+      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
     }
   }, [activeSession?.userId, queryClient, setAvailableRooms]);
 

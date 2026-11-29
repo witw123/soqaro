@@ -87,8 +87,10 @@ export function DiscoverPage() {
     queryKey: ["rooms", userId],
     queryFn: ({ signal }) => soqaroApi.listRooms(signal),
     enabled: hydrated && pageActive,
-    staleTime: 10_000,
-    refetchInterval: pageActive ? 10_000 : false
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: pageActive ? 3_000 : false
   });
 
   const profileQuery = useQuery({
@@ -244,6 +246,8 @@ export function DiscoverPage() {
     prewarmRoomRuntimeChunk();
     try {
       const joined = await soqaroApi.joinRoomByCode(code.trim(), password);
+      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      void queryClient.invalidateQueries({ queryKey: ["room-center-overview"] });
       await prepareRoomJoinHandoff(joined, {
         lastRoomStorageKey,
         prefetchRoom: () => handlePrewarmRoom(joined.roomId)

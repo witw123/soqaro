@@ -39,6 +39,7 @@ export function AppPersistentPlayer() {
       onPlayQueueItem={player.onPlayQueueItem}
       onPlayNextQueueItem={player.onPlayNextQueueItem}
       onRemoveQueueItem={player.onRemoveQueueItem}
+      onRemoveQueueItems={player.onRemoveQueueItems}
       onReorderQueue={player.onReorderQueue}
     />
   );

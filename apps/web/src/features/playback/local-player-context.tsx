@@ -79,6 +79,7 @@ type LocalPlayerContextValue = {
   onPlayQueueItem: (queueItemId: string) => Promise<void>;
   onPlayNextQueueItem: (queueItemId: string) => Promise<void>;
   onRemoveQueueItem: (queueItemId: string) => Promise<void>;
+  onRemoveQueueItems: (queueItemIds: string[]) => Promise<void>;
   onReorderQueue: (queueItemIds: string[]) => Promise<void>;
 };
 
@@ -986,17 +987,32 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     );
   }, []);
 
-  const onRemoveQueueItem = useCallback(async (queueItemId: string) => {
-    const index = queueRef.current.findIndex((track) => buildLocalQueueItemId(track.id) === queueItemId);
-    if (index < 0) return;
-    const removedTrack = queueRef.current[index];
-    if (preparingTrackIdRef.current === removedTrack.id) {
+  const onRemoveQueueItems = useCallback(async (queueItemIds: string[]) => {
+    if (queueItemIds.length === 0) return;
+    const removedSet = new Set(queueItemIds);
+    const previousQueue = queueRef.current;
+    const removedTracks = previousQueue.filter((track) =>
+      removedSet.has(buildLocalQueueItemId(track.id))
+    );
+    if (removedTracks.length === 0) return;
+
+    const removedTrackIds = new Set(removedTracks.map((track) => track.id));
+    if (preparingTrackIdRef.current && removedTrackIds.has(preparingTrackIdRef.current)) {
       playRequestRef.current += 1;
       playAbortRef.current?.abort();
       preparingTrackIdRef.current = null;
     }
-    const nextRecords = queueRef.current.filter((_, itemIndex) => itemIndex !== index);
-    if (nextQueueItemIdRef.current === queueItemId) {
+
+    let removedBeforeCurrent = 0;
+    const boundedCurrentIndex = Math.min(currentIndexRef.current, previousQueue.length);
+    for (let index = 0; index < boundedCurrentIndex; index += 1) {
+      if (removedTrackIds.has(previousQueue[index].id)) {
+        removedBeforeCurrent += 1;
+      }
+    }
+
+    const nextRecords = previousQueue.filter((track) => !removedTrackIds.has(track.id));
+    if (nextQueueItemIdRef.current && removedSet.has(nextQueueItemIdRef.current)) {
       nextQueueItemIdRef.current = null;
       setPlayback((current) => current
         ? {
@@ -1007,12 +1023,14 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         : current
       );
     }
-    shuffleBagRef.current = shuffleBagRef.current.filter((trackId) => trackId !== removedTrack.id);
+
+    shuffleBagRef.current = shuffleBagRef.current.filter((trackId) => !removedTrackIds.has(trackId));
     queueRef.current = nextRecords;
     setQueueRecords(nextRecords);
+
     if (playbackSequenceKindRef.current === "queue") {
       playbackRecordsRef.current = nextRecords;
-      if (index < currentIndexRef.current) currentIndexRef.current -= 1;
+      currentIndexRef.current -= removedBeforeCurrent;
     } else if (playbackSequenceKindRef.current === "direct" && currentRecordRef.current) {
       playbackRecordsRef.current = [
         currentRecordRef.current,
@@ -1020,11 +1038,19 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       ];
       currentIndexRef.current = 0;
     }
-    if (currentRecordRef.current?.id === removedTrack.id) {
+
+    if (currentRecordRef.current && removedTrackIds.has(currentRecordRef.current.id)) {
       onPause();
     }
-    void releaseProviderTrackPlaybackCache(removedTrack.fileHash).catch(() => undefined);
+
+    for (const removedTrack of removedTracks) {
+      void releaseProviderTrackPlaybackCache(removedTrack.fileHash).catch(() => undefined);
+    }
   }, [onPause]);
+
+  const onRemoveQueueItem = useCallback(async (queueItemId: string) => {
+    await onRemoveQueueItems([queueItemId]);
+  }, [onRemoveQueueItems]);
 
   useEffect(() => {
     if (!currentRecord) return;
@@ -1111,6 +1137,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     onPlayQueueItem,
     onPlayNextQueueItem,
     onRemoveQueueItem,
+    onRemoveQueueItems,
     onReorderQueue
   }), [
     active,
@@ -1127,6 +1154,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     onPlayNextQueueItem,
     onPrev,
     onRemoveQueueItem,
+    onRemoveQueueItems,
     onReorderQueue,
     onSeek,
     playTrack,

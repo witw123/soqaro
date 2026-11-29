@@ -214,4 +214,15 @@ describe("BottomPlayer source", () => {
     expect(immersiveSource).toContain("roomId={roomId}");
     expect(queueSource).toContain("roomId?: string | null;");
   });
+
+  it("keeps the queue drawer open during batch confirmation and wires atomic batch removal", () => {
+    const queueSource = readFileSync(new URL("./PlayerQueueDrawer.tsx", import.meta.url), "utf8");
+    const appPlayerSource = readFileSync(new URL("./AppPersistentPlayer.tsx", import.meta.url), "utf8");
+
+    expect(queueSource).toContain("onBatchRemoveConfirmOpenChange={setIsConfirmDialogOpen}");
+    expect(queueSource).toContain("shouldDismissQueueDrawerOnPointerDown");
+    expect(queueSource).toContain("useBackHandler(() => setIsOpen(false), isOpen && !isConfirmDialogOpen)");
+    expect(queueSource).toContain("await executeQueueBatchRemoval");
+    expect(appPlayerSource).toContain("onRemoveQueueItems={player.onRemoveQueueItems}");
+  });
 });

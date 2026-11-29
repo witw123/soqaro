@@ -10,6 +10,7 @@ import { fetchProviderLyricsCached, hasWordSyncedRoomLyrics, selectRoomLyrics } 
 import { useMaybeDesktopLyrics } from "@/features/playback/desktop-lyrics-context";
 import { useTrackLyricsOffset } from "@/features/playback/lyrics-offset-store";
 import { PlayerQueueDrawer } from "./PlayerQueueDrawer";
+import { hasOpenModalDialog } from "./queue-batch-utils";
 import { Slider } from "@/components/ui/slider";
 import { useBackHandler } from "@/lib/desktop/use-back-handler";
 import { getArtworkSourceUrl, useArtworkPalette, type ArtworkPalette } from "./artwork-colors";
@@ -172,7 +173,11 @@ export function ImmersivePlayerOverlay({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      if (hasOpenModalDialog(document)) {
+        return;
+      }
+      onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);

@@ -4,6 +4,14 @@ import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RoomDialog } from "./RoomDialog";
 
+export function parseJoinCodeInput(rawValue: string): string {
+  const matched = rawValue.match(/房间码[:：]\s*([A-Za-z0-9]{4,12})/);
+  if (matched?.[1]) {
+    return matched[1].toUpperCase();
+  }
+  return rawValue.toUpperCase();
+}
+
 export function JoinCodeDialogModal({
   onClose,
   onSubmit,
@@ -49,7 +57,7 @@ export function JoinCodeDialogModal({
             id="join-code-input"
             onChange={(event) => {
               setLocalError(null);
-              setCode(event.target.value.toUpperCase());
+              setCode(parseJoinCodeInput(event.target.value));
             }}
             placeholder="输入 6 位房间码"
             spellCheck="false"

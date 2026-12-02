@@ -3,6 +3,7 @@ import {
   appSettingsStorageKey,
   applyAppTheme,
   applyUiScale,
+  applyUiTheme,
   getDefaultAppSettings,
   getCustomLayoutItemIds,
   getDefaultCustomLayoutSettings,
@@ -14,7 +15,7 @@ import {
   resetAppSettings,
   updateAppSettings
 } from "./settings-store";
-import { getThemeLabel, getThemeProfile, THEME_PROFILES } from "./theme-profiles";
+import { getThemeLabel, getThemeProfile, getUiThemeLabel, THEME_PROFILES } from "./theme-profiles";
 
 describe("app settings store", () => {
   afterEach(() => {
@@ -24,6 +25,7 @@ describe("app settings store", () => {
   it("uses a compact sidebar and stable playback defaults", () => {
     expect(normalizeSettings(null)).toMatchObject({
       theme: "dark",
+      uiTheme: "default",
       layout: { sidebarCollapsed: true },
       playback: {
         defaultVolume: 0.8,
@@ -51,6 +53,43 @@ describe("app settings store", () => {
     expect(resolveAppTheme("obsidian", true)).toBe("obsidian");
     expect(resolveAppTheme("system", true)).toBe("light");
     expect(resolveAppTheme("system", false)).toBe("dark");
+  });
+
+  it("normalizes, applies, persists, and resets uiTheme", () => {
+    expect(normalizeSettings({ uiTheme: "soft-glass" }).uiTheme).toBe("soft-glass");
+    expect(normalizeSettings({ uiTheme: "default" }).uiTheme).toBe("default");
+    expect(normalizeSettings({ uiTheme: "unknown" }).uiTheme).toBe("default");
+    expect(getUiThemeLabel("default")).toBe("默认");
+    expect(getUiThemeLabel("soft-glass")).toBe("柔光玻璃");
+
+    const documentElement = {
+      dataset: {} as Record<string, string>,
+      style: {
+        removeProperty: vi.fn(),
+        setProperty: vi.fn()
+      }
+    };
+    const values = new Map<string, string>();
+    vi.stubGlobal("document", { documentElement });
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key)
+      },
+      dispatchEvent: vi.fn()
+    });
+
+    applyUiTheme("soft-glass");
+    expect(documentElement.dataset.uiTheme).toBe("soft-glass");
+
+    updateAppSettings({ uiTheme: "soft-glass" });
+    expect(getAppSettings().uiTheme).toBe("soft-glass");
+    expect(documentElement.dataset.uiTheme).toBe("soft-glass");
+
+    resetAppSettings();
+    expect(getAppSettings().uiTheme).toBe("default");
+    expect(documentElement.dataset.uiTheme).toBe("default");
   });
 
   it("maps each theme to a distinct icon pack and applies DOM attributes", () => {

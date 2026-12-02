@@ -36,6 +36,7 @@ import {
   normalizeCustomLayoutSettings,
   resetAppSettings,
   themePreferences,
+  uiThemes,
   updateAppSettings,
   useAppSettings,
   type AudioQualityPreference,
@@ -43,6 +44,7 @@ import {
 } from "@/features/settings/settings-store";
 import {
   getThemeLabel,
+  getUiThemeLabel,
   THEME_PROFILES
 } from "@/features/settings/theme-profiles";
 import { ThemeAwareNavIcon, ThemeAwareRoomTypeGlyph } from "@/components/icons/ThemeIcons";
@@ -103,7 +105,7 @@ const SETTINGS_CATEGORIES: SettingsCategoryConfig[] = [
   {
     id: "appearance",
     label: "界面外观",
-    description: "界面缩放与画布自定义布局",
+    description: "主题材质、配色方案与自定义布局",
     icon: (props) => <Layout size={16} {...props} />
   },
   {
@@ -272,7 +274,130 @@ export function SettingsPage() {
 
   // 定义所有可索引与可渲染的设置条目
   const settingItems: SettingItemDef[] = useMemo(() => [
-    // ---------------- 通用 (general) ----------------
+    // ---------------- 界面外观 (appearance) ----------------
+    {
+      id: "uiTheme",
+      categoryId: "appearance",
+      sectionTitle: "主题与色彩风格",
+      label: "界面主题",
+      description: "切换界面材质风格，与下方配色方案独立生效。",
+      keywords: ["主题", "界面主题", "材质", "默认", "柔光玻璃", "柔光", "玻璃", "液态玻璃", "毛玻璃", "glisse", "glass", "soft-glass"],
+      render: () => {
+        const activeColorProfile =
+          THEME_PROFILES[settings.theme === "system" ? "dark" : settings.theme];
+        const preview = activeColorProfile.preview;
+        const isLightPreview = activeColorProfile.mode === "light";
+
+        return (
+          <SettingRow key="uiTheme" label="界面主题" description="切换界面材质风格，与下方配色方案独立生效。" stacked>
+            <div aria-label="界面主题" className="grid grid-cols-2 gap-2.5 w-full" role="group">
+              {uiThemes.map((uiThemeKey) => {
+                const isSelected = settings.uiTheme === uiThemeKey;
+                const isSoftGlass = uiThemeKey === "soft-glass";
+                const label = getUiThemeLabel(uiThemeKey);
+
+                return (
+                  <button
+                    key={uiThemeKey}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => patchSettings({ uiTheme: uiThemeKey })}
+                    className={`group flex flex-col rounded-lg p-2 text-left transition-colors duration-[250ms] ease-out border-[0.5px] cursor-pointer ${
+                      isSelected
+                        ? "border-accent bg-surface-elevated text-foreground ring-1 ring-accent"
+                        : "border-surface-border bg-surface text-foreground-muted hover:bg-surface-hover hover:text-foreground"
+                    }`}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="relative h-16 w-full overflow-hidden rounded-[5px] p-1.5 flex flex-col justify-between"
+                      style={{
+                        backgroundColor: preview.bg,
+                        ...(isSoftGlass
+                          ? {
+                              backgroundImage: `radial-gradient(85% 75% at 18% 15%, color-mix(in srgb, ${preview.accent} ${isLightPreview ? "24%" : "32%"}, transparent), transparent 70%), radial-gradient(75% 70% at 88% 85%, color-mix(in srgb, ${preview.border} ${isLightPreview ? "55%" : "42%"}, transparent), transparent 72%)`
+                            }
+                          : {}),
+                        border: `0.5px solid ${preview.border}`
+                      }}
+                    >
+                      <div
+                        className="flex items-center justify-between px-1.5 py-1"
+                        style={{
+                          borderRadius: isSoftGlass ? "5px" : preview.badgeRadius,
+                          backgroundColor: isSoftGlass
+                            ? `color-mix(in srgb, ${preview.card} ${isLightPreview ? "72%" : "64%"}, transparent)`
+                            : preview.card,
+                          border: `0.5px solid ${
+                            isSoftGlass
+                              ? `color-mix(in srgb, #ffffff ${isLightPreview ? "72%" : "22%"}, ${preview.border})`
+                              : preview.border
+                          }`,
+                          boxShadow: isSoftGlass
+                            ? `inset 0 0.5px 0 rgba(255, 255, 255, ${isLightPreview ? "0.85" : "0.18"})`
+                            : undefined,
+                          backdropFilter: isSoftGlass ? "blur(8px) saturate(140%)" : undefined,
+                          WebkitBackdropFilter: isSoftGlass ? "blur(8px) saturate(140%)" : undefined
+                        }}
+                      >
+                        <div className="flex items-center gap-1">
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: preview.accent }} />
+                          <span className="h-1 w-6 rounded-full" style={{ backgroundColor: preview.fg, opacity: 0.65 }} />
+                        </div>
+                        <span className="h-1.5 w-3 rounded-full" style={{ backgroundColor: preview.accent, opacity: 0.85 }} />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {[0, 1].map((cardIndex) => (
+                          <div
+                            key={cardIndex}
+                            className="p-1.5 space-y-1"
+                            style={{
+                              borderRadius: isSoftGlass ? "5px" : preview.frameRadius,
+                              backgroundColor: isSoftGlass
+                                ? `color-mix(in srgb, ${preview.stage} ${isLightPreview ? "68%" : "58%"}, transparent)`
+                                : preview.card,
+                              border: `0.5px solid ${
+                                isSoftGlass
+                                  ? `color-mix(in srgb, #ffffff ${isLightPreview ? "70%" : "20%"}, ${preview.border})`
+                                  : preview.border
+                              }`,
+                              boxShadow: isSoftGlass
+                                ? `inset 0 0.5px 0 rgba(255, 255, 255, ${isLightPreview ? "0.8" : "0.16"})`
+                                : undefined,
+                              backdropFilter: isSoftGlass ? "blur(8px) saturate(140%)" : undefined,
+                              WebkitBackdropFilter: isSoftGlass ? "blur(8px) saturate(140%)" : undefined
+                            }}
+                          >
+                            <div
+                              className="h-1 w-4/5 rounded-full"
+                              style={{ backgroundColor: preview.fg, opacity: 0.72 }}
+                            />
+                            <div
+                              className="h-1 w-1/2 rounded-full"
+                              style={{ backgroundColor: cardIndex === 0 ? preview.accent : preview.muted, opacity: 0.75 }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex w-full items-center justify-between gap-1.5 px-0.5">
+                      <span className={`truncate text-xs ${isSelected ? "font-semibold text-foreground" : "font-medium"}`}>
+                        {label}
+                      </span>
+                      {isSelected ? (
+                        <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </SettingRow>
+        );
+      }
+    },
     {
       id: "theme",
       categoryId: "appearance",

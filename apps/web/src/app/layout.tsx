@@ -8,7 +8,9 @@ const themeInitScript = `(() => {
     const raw = localStorage.getItem("soqaro-settings-v1");
     const value = raw ? JSON.parse(raw) : null;
     const validThemes = ["system","dark","light","sage-dark","sage-light","obsidian","midnight-dark","midnight-light","paper"];
+    const validUiThemes = ["default","soft-glass"];
     const preference = value && validThemes.includes(value.theme) ? value.theme : "dark";
+    const uiTheme = value && validUiThemes.includes(value.uiTheme) ? value.uiTheme : "default";
     const sidebarCollapsed = !(value && value.layout && value.layout.sidebarCollapsed === false);
     const systemPrefersLight = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches;
     let resolved = preference;
@@ -29,6 +31,7 @@ const themeInitScript = `(() => {
     };
     document.documentElement.dataset.theme = resolved;
     document.documentElement.dataset.themeMode = themeMode;
+    document.documentElement.dataset.uiTheme = uiTheme;
     document.documentElement.dataset.iconPack = iconPacks[resolved] || "studio";
     document.documentElement.dataset.sidebarCollapsed = String(sidebarCollapsed);
     document.documentElement.style.colorScheme = themeMode;
@@ -68,6 +71,7 @@ const themeInitScript = `(() => {
   } catch {
     document.documentElement.dataset.theme = "dark";
     document.documentElement.dataset.themeMode = "dark";
+    document.documentElement.dataset.uiTheme = "default";
     document.documentElement.style.colorScheme = "dark";
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0d0f12");
   }

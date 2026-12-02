@@ -7,7 +7,7 @@ import { LocalPlayerProvider } from "@/features/playback/local-player-context";
 import { awayRoomChangeEvent, readAwayRoomId } from "@/lib/domain/away-room";
 import { DesktopLyricsProvider } from "@/features/playback/desktop-lyrics-context";
 import { ShellBackButton } from "./ShellBackButton";
-import { applyUiScale, appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
+import { applyUiScale, applyUiTheme, appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
 
 import { isCapacitorRuntime } from "@/lib/desktop/tauri";
 import { requestNotificationPermission } from "@/features/playback/system-notifications";
@@ -83,15 +83,17 @@ function RoomRuntime({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (isLyricsWindow) return;
-    const syncScale = () => {
-      applyUiScale(getAppSettings().layout.uiScale);
+    const syncAppearance = () => {
+      const settings = getAppSettings();
+      applyUiTheme(settings.uiTheme);
+      applyUiScale(settings.layout.uiScale);
     };
-    syncScale();
-    window.addEventListener(appSettingsChangeEvent, syncScale);
-    window.addEventListener("storage", syncScale);
+    syncAppearance();
+    window.addEventListener(appSettingsChangeEvent, syncAppearance);
+    window.addEventListener("storage", syncAppearance);
     return () => {
-      window.removeEventListener(appSettingsChangeEvent, syncScale);
-      window.removeEventListener("storage", syncScale);
+      window.removeEventListener(appSettingsChangeEvent, syncAppearance);
+      window.removeEventListener("storage", syncAppearance);
     };
   }, [isLyricsWindow]);
 

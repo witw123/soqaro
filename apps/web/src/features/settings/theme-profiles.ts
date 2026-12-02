@@ -1,4 +1,4 @@
-import type { ResolvedTheme, ThemePreference } from "./settings-store";
+import type { ResolvedTheme, ThemePreference, UiTheme } from "./settings-store";
 
 export type ThemeIconPack =
   | "studio"
@@ -6,6 +6,26 @@ export type ThemeIconPack =
   | "noir"
   | "blueprint"
   | "editorial";
+
+export interface UiThemeProfile {
+  id: UiTheme;
+  label: string;
+}
+
+export const UI_THEME_PROFILES: Record<UiTheme, UiThemeProfile> = {
+  default: {
+    id: "default",
+    label: "默认"
+  },
+  "soft-glass": {
+    id: "soft-glass",
+    label: "柔光玻璃"
+  }
+};
+
+export function getUiThemeLabel(uiTheme: UiTheme): string {
+  return UI_THEME_PROFILES[uiTheme]?.label ?? UI_THEME_PROFILES.default.label;
+}
 
 export interface ThemePreviewPalette {
   bg: string;

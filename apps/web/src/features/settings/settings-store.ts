@@ -7,6 +7,10 @@ import { getThemeProfile } from "./theme-profiles";
 export const appSettingsStorageKey = "soqaro-settings-v1";
 export const appSettingsChangeEvent = "soqaro-settings-change";
 
+export type UiTheme = "default" | "soft-glass";
+
+export const uiThemes: UiTheme[] = ["default", "soft-glass"];
+
 export type ThemePreference =
   | "system"
   | "dark"
@@ -121,6 +125,7 @@ export const customLayoutItemMinimumSizes: Record<CustomLayoutItemId, { width: n
 export type AppSettings = {
   version: 1;
   theme: ThemePreference;
+  uiTheme: UiTheme;
   layout: {
     sidebarCollapsed: boolean;
     reduceMotion: boolean;
@@ -158,6 +163,7 @@ export type AppSettings = {
 const defaultSettings: AppSettings = {
   version: 1,
   theme: "dark",
+  uiTheme: "default",
   layout: {
     sidebarCollapsed: true,
     reduceMotion: false,
@@ -243,6 +249,7 @@ export function useAppSettings<T = AppSettings>(selector?: (state: AppSettings) 
 export function updateAppSettings(
   patch: Partial<{
     theme: ThemePreference;
+    uiTheme: UiTheme;
     layout: Partial<AppSettings["layout"]>;
     playback: Partial<AppSettings["playback"]>;
   }>
@@ -265,6 +272,7 @@ export function updateAppSettings(
     if (typeof document !== "undefined") {
       document.documentElement.dataset.reduceMotion = String(next.layout.reduceMotion);
       document.documentElement.dataset.fullMotion = String(next.layout.fullMotion);
+      applyUiTheme(next.uiTheme);
       applyUiScale(next.layout.uiScale);
     }
     useAppSettingsStore.setState({ settings: next });
@@ -280,6 +288,7 @@ export function resetAppSettings() {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.reduceMotion = String(defaultSettings.layout.reduceMotion);
       document.documentElement.dataset.fullMotion = String(defaultSettings.layout.fullMotion);
+      applyUiTheme(defaultSettings.uiTheme);
       applyUiScale(defaultSettings.layout.uiScale);
     }
     useAppSettingsStore.setState({ settings: defaults });
@@ -318,9 +327,15 @@ export function normalizeSettings(value: unknown): AppSettings {
     ? (rawTheme as ThemePreference)
     : "dark";
 
+  const rawUiTheme = input.uiTheme;
+  const uiTheme: UiTheme = typeof rawUiTheme === "string" && (uiThemes as string[]).includes(rawUiTheme)
+    ? (rawUiTheme as UiTheme)
+    : "default";
+
   return {
     version: 1,
     theme,
+    uiTheme,
     layout: {
       sidebarCollapsed: layout.sidebarCollapsed !== false,
       reduceMotion: layout.reduceMotion === true,
@@ -370,6 +385,7 @@ function cloneSettings(settings: AppSettings): AppSettings {
   return {
     version: settings.version,
     theme: settings.theme,
+    uiTheme: settings.uiTheme,
     layout: {
       sidebarCollapsed: settings.layout.sidebarCollapsed,
       reduceMotion: settings.layout.reduceMotion,
@@ -522,6 +538,14 @@ export function resolveAppTheme(preference: ThemePreference, prefersLight?: bool
     return systemPrefersLight ? "light" : "dark";
   }
   return preference;
+}
+
+export function applyUiTheme(uiTheme: UiTheme): UiTheme {
+  const resolved: UiTheme = (uiThemes as string[]).includes(uiTheme) ? uiTheme : "default";
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.uiTheme = resolved;
+  }
+  return resolved;
 }
 
 export function applyAppTheme(preference: ThemePreference): ResolvedTheme {

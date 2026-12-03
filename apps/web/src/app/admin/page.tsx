@@ -261,7 +261,7 @@ export default function AdminPage() {
           ) : tab === "audit" ? (
             <Audit rows={audit} />
           ) : (
-            <System overview={overview} />
+            <System overview={overview} onRefresh={load} />
           )}
         </main>
       </div>

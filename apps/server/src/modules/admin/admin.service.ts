@@ -24,6 +24,7 @@ import { RoomChatService } from "../room/services/room-chat.service";
 import { PlaylistService } from "../playlist/playlist.service";
 import { RoomRealtimePublisher } from "../room/services/room-realtime.publisher";
 import { MetricsService } from "../../common/metrics/metrics.service";
+import { AdminDatabaseBackupService } from "./admin-database-backup.service";
 import { getCorsOrigins, getRequestOrigin, isAllowedOrigin } from "../../common/cors/get-cors-origins";
 import { resolveClientIp } from "../../common/security/client-ip";
 import { parseRequestBody } from "../../common/validation/zod-validation";
@@ -51,7 +52,8 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
     private readonly roomPublisher: RoomRealtimePublisher,
     private readonly turnstile: TurnstileService,
     private readonly roomChatService: RoomChatService,
-    @Optional() private readonly metricsService?: MetricsService
+    @Optional() private readonly metricsService?: MetricsService,
+    @Optional() private readonly databaseBackup?: AdminDatabaseBackupService
   ) {}
 
   onModuleInit() {
@@ -967,6 +969,49 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       request
     );
     return { cleanedSessions, cleanedTombstones, redisLatencyMs };
+  }
+
+  async exportDatabase(admin: AdminPrincipal, request: Request) {
+    const backupService = this.databaseBackup ?? new AdminDatabaseBackupService(this.prisma, this.redis);
+    const backup = await backupService.exportDatabase({
+      userId: admin.userId,
+      username: admin.username
+    });
+    const totalRows = Object.values(backup.counts ?? {}).reduce((sum, count) => sum + count, 0);
+    await this.writeAudit(
+      admin.userId,
+      "database.export",
+      "system",
+      null,
+      `导出全库备份，共 ${totalRows} 条记录`,
+      "SUCCEEDED",
+      request
+    ).catch(() => undefined);
+    return backup;
+  }
+
+  async importDatabase(admin: AdminPrincipal, input: unknown, request: Request) {
+    this.assertMutationsEnabled();
+    const cookies = parseCookies(request.headers.cookie);
+    const rawToken = cookies[adminSessionCookie];
+    const currentSessionTokenHash = rawToken ? hashToken(rawToken) : undefined;
+    const backupService = this.databaseBackup ?? new AdminDatabaseBackupService(this.prisma, this.redis);
+    const result = await backupService.importDatabase(input, {
+      userId: admin.userId,
+      currentSessionTokenHash
+    });
+    if (result.sessionPreserved) {
+      await this.writeAudit(
+        admin.userId,
+        "database.import",
+        "system",
+        null,
+        `恢复全库备份，共 ${result.totalRows} 条记录`,
+        "SUCCEEDED",
+        request
+      ).catch(() => undefined);
+    }
+    return result;
   }
 
   private async writeAudit(actorUserId: string, action: string, targetType: string, targetId: string | null, reason: string | null, result: string, request: Request) {

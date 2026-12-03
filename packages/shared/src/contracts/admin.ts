@@ -168,6 +168,87 @@ export const adminMaintenanceResultSchema = z.object({
   redisLatencyMs: z.number().nullable()
 });
 
+export const ADMIN_DATABASE_BACKUP_FORMAT = "soqaro-db-backup" as const;
+export const ADMIN_DATABASE_BACKUP_VERSION = 1 as const;
+
+export const adminDatabaseTableKeys = [
+  "users",
+  "roomStates",
+  "playlists",
+  "roomReactions",
+  "roomChatMessages",
+  "operationalIncidents",
+  "roomTombstones",
+  "roomTrackDeletions",
+  "systemAnnouncements",
+  "neteaseAccounts",
+  "qqMusicAccounts",
+  "userSessions",
+  "adminSessions",
+  "userFavoriteAlbums",
+  "userFavoriteTracks",
+  "userFavoriteArtists",
+  "userTasteEvents",
+  "userTasteEntities",
+  "userRecommendationExclusions",
+  "userRoomActivities",
+  "adminAuditLogs"
+] as const;
+
+export type AdminDatabaseTableKey = (typeof adminDatabaseTableKeys)[number];
+
+const backupTableRowsSchema = z.array(z.record(z.unknown()));
+
+export const adminDatabaseBackupTablesSchema = z.object({
+  users: backupTableRowsSchema,
+  roomStates: backupTableRowsSchema,
+  playlists: backupTableRowsSchema,
+  roomReactions: backupTableRowsSchema,
+  roomChatMessages: backupTableRowsSchema,
+  operationalIncidents: backupTableRowsSchema,
+  roomTombstones: backupTableRowsSchema,
+  roomTrackDeletions: backupTableRowsSchema,
+  systemAnnouncements: backupTableRowsSchema,
+  neteaseAccounts: backupTableRowsSchema,
+  qqMusicAccounts: backupTableRowsSchema,
+  userSessions: backupTableRowsSchema,
+  adminSessions: backupTableRowsSchema,
+  userFavoriteAlbums: backupTableRowsSchema,
+  userFavoriteTracks: backupTableRowsSchema,
+  userFavoriteArtists: backupTableRowsSchema,
+  userTasteEvents: backupTableRowsSchema,
+  userTasteEntities: backupTableRowsSchema,
+  userRecommendationExclusions: backupTableRowsSchema,
+  userRoomActivities: backupTableRowsSchema,
+  adminAuditLogs: backupTableRowsSchema
+});
+
+export const adminDatabaseBackupSchema = z.object({
+  format: z.literal(ADMIN_DATABASE_BACKUP_FORMAT),
+  version: z.literal(ADMIN_DATABASE_BACKUP_VERSION),
+  exportedAt: z.string().datetime(),
+  exportedBy: z.object({
+    userId: z.string(),
+    username: z.string()
+  }).optional(),
+  counts: z.record(z.string(), z.number().int().nonnegative()).optional(),
+  tables: adminDatabaseBackupTablesSchema
+});
+
+export const adminDatabaseImportRequestSchema = z.object({
+  backup: adminDatabaseBackupSchema,
+  confirmPhrase: z.literal("RESTORE"),
+  reason: adminReasonSchema.optional()
+});
+
+export const adminDatabaseImportResultSchema = z.object({
+  ok: z.literal(true),
+  restoredAt: z.string().datetime(),
+  counts: z.record(z.string(), z.number().int().nonnegative()),
+  totalRows: z.number().int().nonnegative(),
+  sessionPreserved: z.boolean()
+});
+
 export type AdminRole = z.infer<typeof adminRoleSchema>;
 export type AdminUserStatus = z.infer<typeof adminUserStatusSchema>;
 export type AdminSession = z.infer<typeof adminSessionSchema>;
@@ -186,4 +267,7 @@ export type CreateAnnouncementRequest = z.infer<typeof createAnnouncementRequest
 export type UpdateAnnouncementRequest = z.infer<typeof updateAnnouncementRequestSchema>;
 export type AdminTrackStats = z.infer<typeof adminTrackStatsSchema>;
 export type AdminMaintenanceResult = z.infer<typeof adminMaintenanceResultSchema>;
+export type AdminDatabaseBackup = z.infer<typeof adminDatabaseBackupSchema>;
+export type AdminDatabaseImportRequest = z.infer<typeof adminDatabaseImportRequestSchema>;
+export type AdminDatabaseImportResult = z.infer<typeof adminDatabaseImportResultSchema>;
 

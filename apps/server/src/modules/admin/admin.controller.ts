@@ -241,6 +241,26 @@ export class AdminController {
   }
 
   @UseGuards(AdminGuard)
+  @Get("database/export")
+  async exportDatabase(
+    @Req() request: AdminRequest,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const backup = await this.admin.exportDatabase(request.admin!, request);
+    const stamp = backup.exportedAt.replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Content-Type", "application/json; charset=utf-8");
+    response.setHeader("Content-Disposition", `attachment; filename="soqaro-backup-${stamp}.json"`);
+    return backup;
+  }
+
+  @UseGuards(AdminGuard)
+  @Post("database/import")
+  importDatabase(@Body() body: unknown, @Req() request: AdminRequest) {
+    return this.admin.importDatabase(request.admin!, body, request);
+  }
+
+  @UseGuards(AdminGuard)
   @Get("announcements")
   announcements() {
     return this.admin.listAnnouncements();

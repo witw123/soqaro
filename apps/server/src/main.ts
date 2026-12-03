@@ -6,7 +6,7 @@ dns.setDefaultResultOrder?.("ipv4first");
 
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
-import type { NextFunction, Request, Response } from "express";
+import { json, type NextFunction, type Request, type Response } from "express";
 import { AppModule } from "./app.module";
 import { validateRuntimeConfig } from "./common/config/runtime-config";
 import { getCorsOrigins, getRequestOrigin, isAllowedOrigin } from "./common/cors/get-cors-origins";
@@ -17,6 +17,7 @@ import { createGlobalRateLimitMiddleware } from "./common/http/global-rate-limit
 async function bootstrap() {
   validateRuntimeConfig();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.use("/v1/admin/database/import", json({ limit: "50mb" }));
   app.useBodyParser("json", { limit: "2mb" });
   app.useBodyParser("urlencoded", { limit: "2mb", extended: true });
   const trustProxy = resolveTrustProxy();

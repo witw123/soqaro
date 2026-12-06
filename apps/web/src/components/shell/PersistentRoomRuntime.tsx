@@ -19,6 +19,7 @@ import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { WorkspaceQueryProvider } from "@/features/workspace/workspace-query-provider";
 import { AppRouteShell } from "./AppRouteShell";
 import { StorageRootGate } from "./StorageRootGate";
+import { SoftGlassBackdrop } from "@/components/ui/soft-glass";
 
 // 房间运行时(实时引擎/P2P/音频编码)体量很大且只在进房后渲染,
 // 动态加载让落地页/发现页/登录页等无需首屏下载这 ~1MB 的运行时。
@@ -110,6 +111,7 @@ function RoomRuntime({ children }: { children: ReactNode }) {
 
   return (
     <DesktopLyricsProvider activeSource={owner}>
+      {!isLyricsWindow ? <SoftGlassBackdrop /> : null}
       <WorkspaceQueryProvider key={activeSession?.userId ?? "anonymous"}>
         <LocalPlayerProvider active={owner === "local"}>
           {shouldMountAppShell ? (

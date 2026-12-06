@@ -9,6 +9,8 @@ import {
   ThemeAwareNavIcon,
   type ThemeNavIconName
 } from "@/components/icons/ThemeIcons";
+import { Glass } from "glisse";
+import { useSoftGlassState } from "@/components/ui/soft-glass";
 import { storeAwayRoomId } from "@/lib/domain/away-room";
 import { runRoomViewTransition } from "@/lib/ui/room-view-transition";
 import {
@@ -63,9 +65,14 @@ export function AppSidebar({
   const [collapsed, setCollapsed] = useState(true);
   const [customLayoutEnabled, setCustomLayoutEnabled] = useState(false);
   const [themePreference, setThemePreference] = useState<ThemePreference>("dark");
-  const desktopBottomOffsetClass = hasBottomPlayer
-    ? "md:bottom-16 lg:bottom-16"
-    : "md:bottom-0";
+  const { enabled: isSoftGlass, mode: softGlassMode } = useSoftGlassState();
+  const desktopBottomOffsetClass = isSoftGlass
+    ? hasBottomPlayer
+      ? "md:bottom-[5.25rem] lg:bottom-[5.25rem]"
+      : "md:bottom-3 lg:bottom-3"
+    : hasBottomPlayer
+      ? "md:bottom-16 lg:bottom-16"
+      : "md:bottom-0";
 
   const resolvedRoomId = roomId ?? (pathname.startsWith("/room/") ? pathname.split("/")[2] : null);
 
@@ -167,12 +174,8 @@ export function AppSidebar({
     ? "h-10 w-10 shrink-0 rounded-lg px-0"
     : "w-full rounded-xl px-3 py-3 text-sm";
 
-  return (
-    <aside
-      className={`app-sidebar relative z-40 mx-3 mb-3 overflow-hidden rounded-2xl border-[0.5px] border-surface-border bg-background-secondary pt-[env(safe-area-inset-top)] text-foreground shadow-2xl md:flex md:flex-col md:fixed md:top-0 md:left-0 md:right-auto md:mx-0 md:mb-0 md:rounded-none md:border-b-0 md:border-l-0 md:border-t-0 md:border-r-[0.5px] md:border-surface-border md:pt-0 ${desktopBottomOffsetClass}`}
-      data-custom-layout-item="sidebar"
-      aria-label="主导航"
-    >
+  const sidebarInner = (
+    <>
       <div className={`flex items-center gap-3 border-b-[0.5px] border-surface-border md:flex-col md:items-stretch ${compactMobile ? "px-3 py-2.5" : "px-4 py-3"} md:px-2 md:py-3`}>
         <Link
           href="/app"
@@ -281,7 +284,36 @@ export function AppSidebar({
           </button>
         </div>
       </div>
+    </>
+  );
 
+  if (isSoftGlass) {
+    return (
+      <aside
+        className={`app-sidebar relative z-40 mx-3 mb-3 text-foreground md:flex md:flex-col md:fixed md:top-3 md:left-2.5 md:right-auto md:mx-0 md:mb-0 ${desktopBottomOffsetClass}`}
+        data-custom-layout-item="sidebar"
+        aria-label="主导航"
+      >
+        <Glass
+          variant="regular"
+          data-theme={softGlassMode}
+          data-glisse-surface="true"
+          className="flex h-full min-h-0 w-full flex-col pt-[env(safe-area-inset-top)] md:pt-0"
+          style={{ borderRadius: 20 }}
+        >
+          {sidebarInner}
+        </Glass>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      className={`app-sidebar relative z-40 mx-3 mb-3 overflow-hidden rounded-2xl border-[0.5px] border-surface-border bg-background-secondary pt-[env(safe-area-inset-top)] text-foreground shadow-2xl md:flex md:flex-col md:fixed md:top-0 md:left-0 md:right-auto md:mx-0 md:mb-0 md:rounded-none md:border-b-0 md:border-l-0 md:border-t-0 md:border-r-[0.5px] md:border-surface-border md:pt-0 ${desktopBottomOffsetClass}`}
+      data-custom-layout-item="sidebar"
+      aria-label="主导航"
+    >
+      {sidebarInner}
     </aside>
   );
 }

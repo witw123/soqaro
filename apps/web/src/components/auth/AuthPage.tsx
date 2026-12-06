@@ -8,6 +8,7 @@ import type { Route } from "next";
 import { ArrowLeft, Eye, EyeOff, X } from "lucide-react";
 import { loginRequestSchema, registerRequestSchema } from "@soqaro/shared";
 import { Button } from "@/components/ui/button";
+import { SoftGlassSurface } from "@/components/ui/soft-glass";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { buildAppEntryHref } from "@/lib/domain/client-shell";
 import { resolveSafeRedirectPath } from "@/lib/domain/url-safety";
@@ -228,7 +229,11 @@ export function AuthPage() {
 
   return (
     <main className="relative flex min-h-[calc(100*var(--app-dvh))] flex-col items-center justify-center bg-background px-4 py-8 font-sans">
-      <div className="w-full max-w-sm rounded-xl border border-surface-border bg-surface p-6 sm:p-8 shadow-xs">
+      <SoftGlassSurface
+        glassRadius={24}
+        className="w-full max-w-sm p-6 sm:p-8"
+        fallbackClassName="rounded-xl border border-surface-border bg-surface shadow-xs"
+      >
         {/* Top bar with back button & badge */}
         <div className="mb-6 flex items-center justify-between">
           <Link
@@ -505,7 +510,7 @@ export function AuthPage() {
             </button>
           </p>
         </div>
-      </div>
+      </SoftGlassSurface>
     </main>
   );
 }

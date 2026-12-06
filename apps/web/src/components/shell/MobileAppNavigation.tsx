@@ -4,6 +4,8 @@ import Link from "next/link";
 import type { Route } from "next";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type MouseEvent } from "react";
+import { Glass } from "glisse";
+import { useSoftGlassState } from "@/components/ui/soft-glass";
 import { ThemeAwareNavIcon } from "@/components/icons/ThemeIcons";
 import { storeAwayRoomId } from "@/lib/domain/away-room";
 import { runRoomViewTransition } from "@/lib/ui/room-view-transition";
@@ -29,6 +31,7 @@ export function MobileAppNavigation({ onNavigateAway }: { onNavigateAway?: () =>
   const router = useRouter();
   const [pendingHref, setPendingHref] = useState<Route | null>(null);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const { enabled: isSoftGlass, mode: softGlassMode } = useSoftGlassState();
   const resolvedRoomId = pathname?.startsWith("/room/") ? pathname.split("/")[2] ?? null : null;
 
   useEffect(() => {
@@ -98,30 +101,54 @@ export function MobileAppNavigation({ onNavigateAway }: { onNavigateAway?: () =>
     );
   };
 
+  const navGrid = (
+    <div className="grid h-full grid-cols-4 items-stretch px-1 pb-[env(safe-area-inset-bottom)] pt-0.5">
+      {items.map((item) => {
+        const active = pendingHref === item.href || isActivePath(pathname, item.href);
+        return (
+          <Link
+            aria-current={active ? "page" : undefined}
+            className={`mobile-app-navigation__item ${active ? "mobile-app-navigation__item--active" : ""}`}
+            href={item.href}
+            key={item.id}
+            onClick={(event) => handleItemClick(event, item.href)}
+            onPointerDown={() => setPendingHref(item.href)}
+          >
+            <MobileNavIcon name={item.icon} />
+            <span className="mobile-app-navigation__label">{item.label}</span>
+          </Link>
+        );
+      })}
+    </div>
+  );
+
+  if (isSoftGlass) {
+    return (
+      <nav
+        className={`mobile-app-navigation fixed inset-x-2.5 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[70] isolate h-[3.25rem] md:hidden ${isKeyboardOpen ? "hidden" : ""}`}
+        data-custom-layout-item="mobile-navigation"
+        aria-label="主导航"
+      >
+        <Glass
+          variant="regular"
+          data-theme={softGlassMode}
+          data-glisse-surface="true"
+          className="h-full w-full"
+          style={{ borderRadius: 22 }}
+        >
+          {navGrid}
+        </Glass>
+      </nav>
+    );
+  }
+
   return (
     <nav
       className={`mobile-app-navigation fixed inset-x-0 bottom-0 z-[70] isolate h-[calc(3.25rem+env(safe-area-inset-bottom))] md:hidden ${isKeyboardOpen ? "hidden" : ""}`}
       data-custom-layout-item="mobile-navigation"
       aria-label="主导航"
     >
-      <div className="grid h-full grid-cols-4 items-stretch px-1 pb-[env(safe-area-inset-bottom)] pt-0.5">
-        {items.map((item) => {
-          const active = pendingHref === item.href || isActivePath(pathname, item.href);
-          return (
-            <Link
-              aria-current={active ? "page" : undefined}
-              className={`mobile-app-navigation__item ${active ? "mobile-app-navigation__item--active" : ""}`}
-              href={item.href}
-              key={item.id}
-              onClick={(event) => handleItemClick(event, item.href)}
-              onPointerDown={() => setPendingHref(item.href)}
-            >
-              <MobileNavIcon name={item.icon} />
-              <span className="mobile-app-navigation__label">{item.label}</span>
-            </Link>
-          );
-        })}
-      </div>
+      {navGrid}
     </nav>
   );
 }

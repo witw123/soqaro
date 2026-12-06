@@ -123,11 +123,23 @@ export function RoomLyricsPanel({
   const lineAlignmentClass = align === "left" ? "ml-0 mr-auto justify-start text-left" : "mx-auto justify-center text-center";
   const canToggleTranslation = translatedLines.length > 0 && Boolean(onToggleTranslation);
   const canToggleRomanized = romanizedLines.length > 0 && Boolean(onToggleRomanized);
-  const lyricScrollPaddingClass = showControls
-    ? mobile
-      ? "pl-2 pr-14"
-      : "pl-2 pr-16 sm:pl-3 sm:pr-20"
-    : "px-2 sm:px-3";
+  const hasVisibleControls =
+    showControls && ((!isChineseLyrics && (canToggleTranslation || canToggleRomanized)) || Boolean(onOffsetChange));
+  const sectionPaddingClass =
+    align === "left"
+      ? "pl-3 pr-0 sm:pl-6 sm:pr-0"
+      : mobile
+        ? "px-0"
+        : "px-3 sm:px-6";
+  const lyricScrollPaddingClass = hasVisibleControls
+    ? align === "left"
+      ? "pl-2 pr-16 sm:pl-3 sm:pr-20"
+      : mobile
+        ? "px-12"
+        : "px-12 sm:px-16"
+    : mobile
+      ? "px-3"
+      : "px-2 sm:px-3";
   const panelHeightClass = immersive || mobile
     ? "h-full min-h-0 max-h-none"
     : isSevenLineView
@@ -193,11 +205,11 @@ export function RoomLyricsPanel({
   return (
     <section
       aria-label="歌词"
-      className={`pointer-events-auto relative z-20 mx-auto flex w-full ${immersive || mobile ? "max-w-none" : "max-w-[min(100%,34rem)]"} ${immersive || mobile ? "flex-1 self-stretch" : "flex-none"} flex-col overflow-hidden pl-3 pr-0 ${frozen ? "" : "animate-fade-in"} sm:pl-6 sm:pr-0 ${panelHeightClass} ${className ?? ""}`}
+      className={`pointer-events-auto relative z-20 mx-auto flex w-full ${immersive || mobile ? "max-w-none" : "max-w-[min(100%,34rem)]"} ${immersive || mobile ? "flex-1 self-stretch" : "flex-none"} flex-col overflow-hidden ${sectionPaddingClass} ${frozen ? "" : "animate-fade-in"} ${panelHeightClass} ${className ?? ""}`}
       data-testid="room-lyrics-panel"
     >
-      {showControls && (canToggleTranslation || canToggleRomanized || Boolean(onOffsetChange)) ? (
-        <div className="absolute right-3.5 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1.5 sm:right-5">
+      {hasVisibleControls ? (
+        <div className={`absolute top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1.5 ${mobile ? "right-1" : "right-3.5 sm:right-5"}`}>
           {!isChineseLyrics && canToggleTranslation ? (
             <button
               aria-label={showTranslation ? "关闭翻译" : "开启翻译"}
@@ -266,7 +278,7 @@ export function RoomLyricsPanel({
       <div className="relative min-h-0 flex-1 overflow-hidden" data-testid="room-lyrics-lines">
         <div
           ref={scrollContainerRef}
-          className={`custom-scrollbar h-full touch-pan-y overflow-y-auto ${lyricScrollPaddingClass}`}
+          className={`${mobile ? "hide-scrollbar" : "custom-scrollbar"} h-full touch-pan-y overflow-y-auto ${lyricScrollPaddingClass}`}
           style={{
             paddingTop: "clamp(2rem, 32%, 7.5rem)",
             paddingBottom: "clamp(2rem, 32%, 7.5rem)"

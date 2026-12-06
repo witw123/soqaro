@@ -2863,95 +2863,87 @@
   }
 }
 
-/* ── Soft Glass UI Theme (Glisse Liquid Glass tokens) ───────────────────────
-   Orthogonal material theme layered on top of the active Radix color palette.
-   - Dark mode: smoked translucent glass over a smooth, banding-free ambient
-     soft-light canvas with delicate 0.5px luminous rim highlights.
-   - Light mode: airy milky frosted glass over a gently cool-tinted pearl
-     canvas so glass layers have crisp depth, legible hairline borders, and
-     effortless contrast.
-   - Exact class-token selectors ([class~="..."]) ensure hover:/focus-visible:/
-     disabled: utility variants are never mis-matched. */
+/* ── Soft Glass UI Theme (Powered by Glisse Liquid Glass) ───────────────────
+   Configures Glisse's official --lg-* custom properties on top of the active
+   Radix color palette, leaves real Glisse <Glass> surfaces untouched so its
+   optical rim bend / frost / specular shine render natively, and harmonizes
+   remaining page panels with the ambient <canvas data-glisse-backdrop>. */
 @layer base {
   html[data-ui-theme="soft-glass"] {
-    --lg-blur: 22px;
-    --lg-blur-compact: 16px;
-    --lg-corner-shape: squircle;
+    /* Official Glisse public custom properties */
     --lg-fill: var(--accent);
+    --lg-on: var(--accent);
+    --lg-off: color-mix(in srgb, var(--slate-6) 72%, transparent);
+    --lg-destructive: var(--red-9);
     --lg-foreground: var(--foreground);
+    --lg-blur: 18px;
+    --lg-glass-dispersion: 0.65;
+    --lg-rim-shine: 0.9;
+    --lg-corner-shape: squircle;
+    --lg-sidebar-selection: color-mix(in srgb, var(--accent) 20%, transparent);
 
-    /* Dark smoked glass palette (derived directly from Radix slate/accent scales) */
+    /* Harmonized surface tokens for non-Glisse panels */
     --lg-canvas: var(--slate-1);
-    --lg-glass: color-mix(in srgb, var(--slate-3) 50%, transparent);
-    --lg-glass-nested: color-mix(in srgb, var(--slate-4) 38%, transparent);
-    --lg-glass-field: color-mix(in srgb, var(--slate-1) 54%, var(--slate-2));
-    --lg-glass-elevated: color-mix(in srgb, var(--slate-2) 76%, transparent);
-    --lg-glass-hover: color-mix(in srgb, var(--slate-4) 64%, transparent);
-    --lg-sidebar-glass: color-mix(in srgb, var(--slate-2) 70%, transparent);
-    --lg-sidebar-selection: color-mix(in srgb, var(--accent) 18%, transparent);
+    --lg-glass-panel: color-mix(in srgb, var(--slate-2) 44%, transparent);
+    --lg-glass-nested: color-mix(in srgb, var(--slate-3) 36%, transparent);
+    --lg-glass-field: color-mix(in srgb, var(--slate-1) 46%, transparent);
+    --lg-glass-elevated: color-mix(in srgb, var(--slate-2) 62%, transparent);
+    --lg-glass-hover: color-mix(in srgb, var(--slate-4) 52%, transparent);
 
-    --lg-rim-border: color-mix(in srgb, #ffffff 10%, var(--slate-6));
-    --lg-rim-border-strong: color-mix(in srgb, #ffffff 16%, var(--slate-7));
-    --lg-rim-shine: rgba(255, 255, 255, 0.13);
-    --lg-rim-shine-accent: rgba(255, 255, 255, 0.24);
+    --lg-rim-border: rgba(255, 255, 255, 0.16);
+    --lg-rim-border-strong: rgba(255, 255, 255, 0.24);
+    --lg-rim-shine-line: rgba(255, 255, 255, 0.22);
+    --lg-rim-shine-accent: rgba(255, 255, 255, 0.28);
 
-    --lg-ambient-primary: color-mix(in srgb, var(--accent) 14%, transparent);
-    --lg-ambient-secondary: color-mix(in srgb, var(--slate-7) 24%, transparent);
-    --lg-ambient-tertiary: color-mix(in srgb, var(--accent) 8%, transparent);
-
-    --lg-card-shadow: 0 4px 20px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.18);
-    --lg-glass-shadow: 0 12px 34px rgba(0, 0, 0, 0.36);
-    --lg-glass-inset: inset 0 0.5px 0 var(--lg-rim-shine), inset 0 0 0 0.5px rgba(255, 255, 255, 0.03);
-    --lg-field-inset: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+    --lg-card-shadow: 0 8px 28px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.2);
+    --lg-glass-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+    --lg-glass-inset: inset 0 0.5px 0 var(--lg-rim-shine-line), inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+    --lg-field-inset: inset 0 1px 2px rgba(0, 0, 0, 0.24);
 
     --surface-border: var(--lg-rim-border);
     --sidebar-border: var(--lg-rim-border);
-    --sidebar-divider: color-mix(in srgb, var(--lg-rim-border) 70%, transparent);
+    --sidebar-divider: rgba(255, 255, 255, 0.12);
     --sidebar-hover: var(--lg-glass-hover);
     --sidebar-active: var(--lg-sidebar-selection);
-    --theme-tray-radius: 0.875rem;
+    --theme-tray-radius: 1rem;
     --theme-control-radius: 0.625rem;
     --theme-tray-shadow: var(--lg-card-shadow);
   }
 
   html[data-ui-theme="soft-glass"]:is([data-theme="light"], [data-theme-mode="light"]) {
-    /* Light airy frosted glass over a calm pearl-slate canvas */
-    --lg-canvas: color-mix(in srgb, var(--slate-3) 72%, var(--slate-2));
-    --lg-glass: rgba(255, 255, 255, 0.66);
-    --lg-glass-nested: rgba(255, 255, 255, 0.46);
-    --lg-glass-field: rgba(255, 255, 255, 0.56);
-    --lg-glass-elevated: rgba(255, 255, 255, 0.80);
-    --lg-glass-hover: rgba(255, 255, 255, 0.86);
-    --lg-sidebar-glass: rgba(255, 255, 255, 0.68);
-    --lg-sidebar-selection: color-mix(in srgb, var(--accent) 12%, transparent);
+    --lg-off: color-mix(in srgb, var(--slate-6) 78%, transparent);
+    --lg-rim-shine: 1;
+    --lg-sidebar-selection: color-mix(in srgb, var(--accent) 14%, transparent);
 
-    --lg-rim-border: color-mix(in srgb, var(--slate-8) 34%, transparent);
-    --lg-rim-border-strong: color-mix(in srgb, var(--slate-8) 48%, transparent);
-    --lg-rim-shine: rgba(255, 255, 255, 0.94);
-    --lg-rim-shine-accent: rgba(255, 255, 255, 0.34);
+    --lg-canvas: color-mix(in srgb, var(--slate-3) 76%, var(--slate-2));
+    --lg-glass-panel: rgba(255, 255, 255, 0.48);
+    --lg-glass-nested: rgba(255, 255, 255, 0.36);
+    --lg-glass-field: rgba(255, 255, 255, 0.52);
+    --lg-glass-elevated: rgba(255, 255, 255, 0.64);
+    --lg-glass-hover: rgba(255, 255, 255, 0.72);
 
-    --lg-ambient-primary: color-mix(in srgb, var(--accent) 13%, transparent);
-    --lg-ambient-secondary: color-mix(in srgb, var(--slate-6) 38%, transparent);
-    --lg-ambient-tertiary: color-mix(in srgb, var(--accent) 8%, transparent);
+    --lg-rim-border: rgba(255, 255, 255, 0.68);
+    --lg-rim-border-strong: rgba(255, 255, 255, 0.85);
+    --lg-rim-shine-line: rgba(255, 255, 255, 0.96);
+    --lg-rim-shine-accent: rgba(255, 255, 255, 0.36);
 
-    --lg-card-shadow: 0 4px 20px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.035);
-    --lg-glass-shadow: 0 12px 32px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.045);
-    --lg-glass-inset: inset 0 0.5px 0 var(--lg-rim-shine), inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
-    --lg-field-inset: inset 0 1px 2px rgba(15, 23, 42, 0.045);
+    --lg-card-shadow: 0 8px 28px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+    --lg-glass-shadow: 0 16px 40px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+    --lg-glass-inset: inset 0 0.5px 0 var(--lg-rim-shine-line), inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+    --lg-field-inset: inset 0 1px 2px rgba(15, 23, 42, 0.06);
 
-    --surface-border: var(--lg-rim-border);
-    --sidebar-border: var(--lg-rim-border);
-    --sidebar-divider: color-mix(in srgb, var(--lg-rim-border) 72%, transparent);
+    --surface-border: color-mix(in srgb, var(--slate-8) 32%, transparent);
+    --sidebar-border: color-mix(in srgb, var(--slate-8) 28%, transparent);
+    --sidebar-divider: color-mix(in srgb, var(--slate-8) 20%, transparent);
     --sidebar-hover: var(--lg-glass-hover);
     --sidebar-active: var(--lg-sidebar-selection);
     --theme-tray-shadow: var(--lg-card-shadow);
   }
 }
 
-/* Placed in @layer utilities (after Tailwind utilities and light-mode overrides)
-   so soft-glass surfaces win cleanly across every route and component. */
+/* Placed in @layer utilities so non-Glisse panels harmonize cleanly with
+   Glisse <Glass> surfaces without ever overriding Glisse's own material. */
 @layer utilities {
-  /* Smooth, banding-free ambient soft-light canvas (excluded on transparent lyrics window) */
   html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]),
   html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]) body {
     background-color: var(--lg-canvas);
@@ -2962,48 +2954,28 @@
     isolation: isolate;
   }
 
-  html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]) body::before {
-    content: "";
-    position: fixed;
-    inset: -48px;
-    z-index: -1;
-    pointer-events: none;
-    filter: blur(44px);
-    background:
-      radial-gradient(48% 42% at 14% 12%, var(--lg-ambient-primary) 0%, transparent 72%),
-      radial-gradient(46% 40% at 86% 18%, var(--lg-ambient-secondary) 0%, transparent 74%),
-      radial-gradient(52% 40% at 54% 92%, var(--lg-ambient-tertiary) 0%, transparent 74%);
-  }
-
-  /* Keep page root wrappers transparent so the ambient soft-light canvas shows cleanly */
+  /* Keep page root wrappers transparent so <canvas data-glisse-backdrop> shows through */
   html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]) :is(
+    .workspace-page,
+    .workspace-page-background,
     [class~="bg-background"],
     [class~="bg-background/95"],
     [class~="bg-background/90"],
     [class~="bg-background/80"]
-  ):not(header):not([aria-hidden="true"]):not(.immersive-player-overlay):not([aria-label="沉浸式播放"]) {
+  ):not(header):not([data-glisse-surface]):not([aria-hidden="true"]):not(.immersive-player-overlay):not([aria-label="沉浸式播放"]) {
     background-color: transparent;
   }
 
   /* Sticky page headers & TopBar */
-  html[data-ui-theme="soft-glass"] :is(header[class~="sticky"], header[class~="bg-background"], header[class~="bg-background/95"], .material-surface-header) {
+  html[data-ui-theme="soft-glass"] :is(header[class~="sticky"], header[class~="bg-background"], header[class~="bg-background/95"], .material-surface-header):not([data-glisse-surface]) {
     background-color: var(--lg-glass-elevated) !important;
-    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(165%);
-    backdrop-filter: blur(var(--lg-blur)) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
     border-color: var(--lg-rim-border) !important;
     box-shadow: var(--lg-glass-inset);
   }
 
-  /* Primary navigation sidebar */
-  html[data-ui-theme="soft-glass"] .app-sidebar {
-    background: var(--lg-sidebar-glass);
-    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(165%);
-    backdrop-filter: blur(var(--lg-blur)) saturate(165%);
-    border-color: var(--lg-rim-border);
-    box-shadow: var(--lg-glass-inset), var(--lg-card-shadow);
-    corner-shape: var(--lg-corner-shape);
-  }
-
+  /* Sidebar active & hover items inside Glisse sidebar */
   html[data-ui-theme="soft-glass"] .app-sidebar__nav-item,
   html[data-ui-theme="soft-glass"] .app-sidebar__footer-control {
     corner-shape: var(--lg-corner-shape);
@@ -3012,40 +2984,21 @@
 
   html[data-ui-theme="soft-glass"] .app-sidebar__nav-item--active {
     background: var(--lg-sidebar-selection);
-    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 34%, var(--lg-rim-border)), var(--lg-glass-inset);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 36%, var(--lg-rim-border)), var(--lg-glass-inset);
   }
 
-  /* Persistent bottom player & mini player */
-  html[data-ui-theme="soft-glass"] [data-testid="bottom-player"],
-  html[data-ui-theme="soft-glass"] [data-testid="mini-player-overlay"] {
-    background-color: var(--lg-glass-elevated) !important;
-    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(170%);
-    backdrop-filter: blur(var(--lg-blur)) saturate(170%);
-    border-color: var(--lg-rim-border-strong) !important;
-    box-shadow: var(--lg-glass-inset), var(--lg-glass-shadow);
-    corner-shape: var(--lg-corner-shape);
-  }
-
-  /* Mobile bottom navigation */
-  html[data-ui-theme="soft-glass"] .mobile-app-navigation {
-    background: var(--lg-glass-elevated);
-    -webkit-backdrop-filter: blur(var(--lg-blur-compact)) saturate(160%);
-    backdrop-filter: blur(var(--lg-blur-compact)) saturate(160%);
-    border-top: 0.5px solid var(--lg-rim-border-strong);
-    box-shadow: var(--lg-glass-inset), 0 -4px 18px rgba(0, 0, 0, 0.06);
-  }
-
-  /* Room & workspace material panels */
-  html[data-ui-theme="soft-glass"] .material-surface {
-    background: var(--lg-glass) !important;
-    -webkit-backdrop-filter: blur(var(--lg-blur-compact)) saturate(150%);
-    backdrop-filter: blur(var(--lg-blur-compact)) saturate(150%);
+  /* Fallback glass styling for mini-player and room material surfaces */
+  html[data-ui-theme="soft-glass"] [data-testid="mini-player-overlay"]:not([data-glisse-surface]),
+  html[data-ui-theme="soft-glass"] .material-surface:not([data-glisse-surface]) {
+    background: var(--lg-glass-panel) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(175%);
+    backdrop-filter: blur(20px) saturate(175%);
     border-color: var(--lg-rim-border) !important;
     box-shadow: var(--lg-glass-inset), var(--lg-card-shadow) !important;
     corner-shape: var(--lg-corner-shape);
   }
 
-  /* In-flow cards & panels across all routes (no backdrop-filter to preserve fixed containment) */
+  /* Secondary cards & panels across pages (never touch real Glisse <Glass> surfaces) */
   html[data-ui-theme="soft-glass"] :is(
     [class~="bg-background-secondary"],
     [class~="bg-background-secondary/95"],
@@ -3056,15 +3009,18 @@
     [class~="bg-surface/80"],
     [class~="bg-surface/60"],
     [class~="bg-surface-elevated"]
-  ):not(.app-sidebar):not([data-testid="bottom-player"]):not([data-testid="mini-player-overlay"]):not(.mobile-app-navigation):not([role="dialog"]):not([role="alertdialog"]):not([role="menu"]):not([aria-hidden="true"]):not(button):not(a):not(input):not(textarea):not(select) {
-    background-color: var(--lg-glass);
+  ):not([data-glisse-surface]):not(.app-sidebar):not([data-testid="bottom-player"]):not([data-testid="mini-player-overlay"]):not(.mobile-app-navigation):not([role="dialog"]):not([role="alertdialog"]):not([role="menu"]):not([aria-hidden="true"]):not(button):not(a):not(input):not(textarea):not(select) {
+    background-color: var(--lg-glass-panel);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
     border-color: var(--lg-rim-border);
     box-shadow: var(--lg-glass-inset), var(--lg-card-shadow);
     corner-shape: var(--lg-corner-shape);
   }
 
-  /* Nested panels inside an existing glass surface use a softer inner tint without double shadows */
+  /* Nested panels inside an existing glass surface: soft inner tint without stacked blur */
   html[data-ui-theme="soft-glass"] :is(
+    [data-glisse-surface],
     .material-surface,
     .app-sidebar,
     [role="dialog"],
@@ -3079,25 +3035,26 @@
     [class~="bg-surface/80"],
     [class~="bg-surface/60"],
     [class~="bg-surface-elevated"]
-  ):not([aria-hidden="true"]):not(button):not(a):not(input):not(textarea):not(select) {
+  ):not([data-glisse-surface]):not([aria-hidden="true"]):not(button):not(a):not(input):not(textarea):not(select) {
     background-color: var(--lg-glass-nested);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     box-shadow: var(--lg-glass-inset);
   }
 
-  /* Dialogs, alert dialogs, popovers, dropdown menus, context menus, bottom sheets */
+  /* Non-Glisse menus, listboxes, tooltips, popovers, queue drawer */
   html[data-ui-theme="soft-glass"] :is(
-    [role="dialog"]:not([aria-label="沉浸式播放"]),
-    [role="alertdialog"],
-    [role="menu"],
-    [role="listbox"],
-    [role="tooltip"],
-    [data-radix-popper-content-wrapper] > *,
-    .light-popover-surface,
-    [data-testid="player-queue-drawer"]
+    [role="dialog"]:not([aria-label="沉浸式播放"]):not([data-glisse-surface]),
+    [role="alertdialog"]:not([data-glisse-surface]),
+    [role="menu"]:not([data-glisse-surface]),
+    [role="listbox"]:not([data-glisse-surface]),
+    [role="tooltip"]:not([data-glisse-surface]),
+    .light-popover-surface:not([data-glisse-surface]),
+    [data-testid="player-queue-drawer"]:not([data-glisse-surface])
   ) {
     background-color: var(--lg-glass-elevated);
-    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(170%);
-    backdrop-filter: blur(var(--lg-blur)) saturate(170%);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    backdrop-filter: blur(24px) saturate(185%);
     border-width: 0.5px;
     border-color: var(--lg-rim-border-strong);
     box-shadow: var(--lg-glass-inset), var(--lg-glass-shadow);
@@ -3105,15 +3062,17 @@
   }
 
   /* Segmented controls & tab lists */
-  html[data-ui-theme="soft-glass"] :is([role="tablist"], .room-filter-tabs) {
-    background-color: var(--lg-glass-nested);
+  html[data-ui-theme="soft-glass"] :is([role="tablist"], .room-filter-tabs):not([data-glisse-surface]) {
+    background-color: var(--lg-glass-panel);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
     border-color: var(--lg-rim-border);
-    box-shadow: var(--lg-glass-inset);
+    box-shadow: var(--lg-glass-inset), var(--lg-card-shadow);
     corner-shape: var(--lg-corner-shape);
   }
 
   html[data-ui-theme="soft-glass"] :is([role="tab"][aria-selected="true"], .room-filter-tabs-indicator) {
-    box-shadow: inset 0 0 0 0.5px var(--lg-rim-border), var(--lg-glass-inset);
+    box-shadow: inset 0 0 0 0.5px var(--lg-rim-border-strong), var(--lg-glass-inset);
     corner-shape: var(--lg-corner-shape);
   }
 
@@ -3139,7 +3098,7 @@
     border-color: color-mix(in srgb, var(--accent) 55%, var(--lg-rim-border-strong));
   }
 
-  /* Interactive glass buttons (exact class tokens only; never touch primary bg-accent or destructive buttons) */
+  /* Interactive glass buttons (exact class tokens only; preserve bg-accent and destructive) */
   html[data-ui-theme="soft-glass"] :is(
     .glass-button,
     button[class~="bg-surface"],
@@ -3147,8 +3106,10 @@
     button[class~="bg-background-secondary"],
     a[class~="bg-surface"],
     a[class~="bg-background-secondary"]
-  ):not([aria-pressed="true"]):not([class~="bg-accent"]) {
-    background-color: var(--lg-glass);
+  ):not([aria-pressed="true"]):not([class~="bg-accent"]):not([data-glisse-surface]) {
+    background-color: var(--lg-glass-panel);
+    -webkit-backdrop-filter: blur(14px) saturate(165%);
+    backdrop-filter: blur(14px) saturate(165%);
     border-color: var(--lg-rim-border);
     box-shadow: var(--lg-glass-inset);
     corner-shape: var(--lg-corner-shape);
@@ -3167,7 +3128,7 @@
     button[class~="bg-background-secondary"],
     a[class~="bg-surface"],
     a[class~="bg-background-secondary"]
-  ):hover:not(:disabled):not([class~="bg-accent"]) {
+  ):hover:not(:disabled):not([class~="bg-accent"]):not([data-glisse-surface]) {
     background-color: var(--lg-glass-hover);
   }
 
@@ -3176,48 +3137,30 @@
     corner-shape: var(--lg-corner-shape);
   }
 
-  html[data-ui-theme="soft-glass"] [role="switch"] {
-    box-shadow: inset 0 0 0 0.5px var(--lg-rim-border);
-  }
-
   /* Accessibility: opaque fallback under reduced transparency or high contrast */
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     html[data-ui-theme="soft-glass"] {
       --lg-canvas: var(--background);
-      --lg-glass: var(--background-secondary);
+      --lg-glass-panel: var(--background-secondary);
       --lg-glass-nested: var(--surface);
       --lg-glass-field: var(--surface);
       --lg-glass-elevated: var(--background-secondary);
       --lg-glass-hover: var(--surface-hover);
-      --lg-sidebar-glass: var(--background-secondary);
       --lg-rim-border: var(--slate-6);
       --lg-rim-border-strong: var(--slate-7);
-      --lg-rim-shine: transparent;
+      --lg-rim-shine-line: transparent;
       --lg-rim-shine-accent: transparent;
       --lg-card-shadow: none;
       --lg-field-inset: none;
     }
 
-    html[data-ui-theme="soft-glass"] *,
-    html[data-ui-theme="soft-glass"] *::before,
-    html[data-ui-theme="soft-glass"] *::after {
-      -webkit-backdrop-filter: none !important;
-      backdrop-filter: none !important;
-    }
-
-    html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]) body::before {
+    html[data-ui-theme="soft-glass"] canvas[data-glisse-backdrop] {
       display: none;
     }
-  }
 
-  @media (prefers-reduced-motion: reduce) {
-    html[data-ui-theme="soft-glass"] .app-sidebar__nav-item,
-    html[data-ui-theme="soft-glass"] .app-sidebar__footer-control,
-    html[data-ui-theme="soft-glass"] .glass-button,
-    html[data-ui-theme="soft-glass"] input,
-    html[data-ui-theme="soft-glass"] textarea,
-    html[data-ui-theme="soft-glass"] select {
-      transition-duration: 0.01ms;
+    html[data-ui-theme="soft-glass"] :not([data-glisse-surface]) {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
     }
   }
 }

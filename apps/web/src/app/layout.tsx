@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
+import "glisse/styles.css";
 import { PersistentRoomRuntime } from "@/components/shell";
 import "./globals.css";
 

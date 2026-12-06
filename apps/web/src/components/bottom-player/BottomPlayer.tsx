@@ -27,6 +27,7 @@ import {
   requestMiniPlayerWindow
 } from "./MiniPlayerOverlay";
 import { useArtworkPalette } from "./artwork-colors";
+import { SoftGlassSurface, useSoftGlassState } from "@/components/ui/soft-glass";
 import { usePreferredArtworkUrl } from "./preferred-artwork";
 import { usePlayerStyle } from "@/features/settings/use-player-style";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
@@ -251,8 +252,10 @@ function BottomPlayerBase({
   // BottomPlayer 本体保持常态节奏,不再以 20fps 整树重渲染。
   const progressRenderIntervalMs = resolveProgressRenderIntervalMs({ isPageVisible });
   const progressCommitThresholdMs = isImmersiveOpen ? 30 : 200;
-  const footerClassName =
-    "fixed inset-x-2.5 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-[80] box-border flex h-14 flex-col justify-center overflow-visible rounded-xl border border-surface-border bg-background-secondary/95 px-2.5 shadow-lg transition-[background-color,border-color,transform,opacity] duration-300 ease-out md:inset-x-0 md:bottom-0 md:h-16 md:rounded-none md:border-x-0 md:border-b-0 md:border-t md:border-surface-border md:bg-background-secondary/95 md:backdrop-blur-xl md:px-0 md:py-0";
+  const { enabled: isSoftGlass } = useSoftGlassState();
+  const footerClassName = isSoftGlass
+    ? "fixed inset-x-2.5 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[80] box-border flex h-14 flex-col justify-center overflow-visible md:inset-x-3 md:bottom-2.5 md:h-16"
+    : "fixed inset-x-2.5 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-[80] box-border flex h-14 flex-col justify-center overflow-visible rounded-xl border border-surface-border bg-background-secondary/95 px-2.5 shadow-lg transition-[background-color,border-color,transform,opacity] duration-300 ease-out md:inset-x-0 md:bottom-0 md:h-16 md:rounded-none md:border-x-0 md:border-b-0 md:border-t md:border-surface-border md:bg-background-secondary/95 md:backdrop-blur-xl md:px-0 md:py-0";
 
   useEffect(() => {
     if (typeof document === "undefined") {
@@ -535,13 +538,16 @@ function BottomPlayerBase({
     <>
     <footer
       className={footerClassName}
-      style={playerSurfaceStyle}
+      style={isSoftGlass ? undefined : playerSurfaceStyle}
       data-testid="bottom-player"
       data-mobile-variant={mobileVariant}
       data-custom-layout-item="player"
+      data-glisse-surface={isSoftGlass ? "true" : undefined}
     >
-      <div
+      <SoftGlassSurface
+        glassRadius={20}
         className="relative z-10 flex h-full min-h-0 w-full min-w-0 flex-col justify-center overflow-visible"
+        glassClassName="px-2.5 md:px-0"
         data-custom-layout-player-content="true"
       >
       <MobileBottomPlayerLayout
@@ -640,7 +646,7 @@ function BottomPlayerBase({
         favoriteTrackIsPending={favoriteTrackIsPending}
         onToggleFavoriteTrack={toggleCurrentFavorite}
       />
-      </div>
+      </SoftGlassSurface>
 
       {desktopLyricsSource === "room" ? <audio
         ref={audioRef}

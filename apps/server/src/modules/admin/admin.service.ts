@@ -9,6 +9,7 @@ import {
   adminRoleChangeRequestSchema,
   adminRoomPlaybackRequestSchema,
   adminTerminateRoomRequestSchema,
+  adminUpdateRoomHomeOrderSchema,
   adminUserStatusRequestSchema,
   createAnnouncementRequestSchema,
   updateAnnouncementRequestSchema
@@ -286,11 +287,70 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
             ]
           }
         : undefined,
-      orderBy: { updatedAt: "desc" },
+      orderBy: [{ homeOrder: "asc" }, { updatedAt: "desc" }],
       take: Math.min(query.limit ?? 50, 100)
     });
     const data = await Promise.all(rows.map((row) => this.roomSummary(row)));
     return { data, nextCursor: null, generatedAt: new Date().toISOString() };
+  }
+
+  async updateRoomHomeOrder(admin: AdminPrincipal, body: unknown, request: Request) {
+    this.assertMutationsEnabled();
+    if (!(await this.prisma.ensureAvailable())) {
+      throw new ConflictException("数据库当前不可用，无法保存首页排序。");
+    }
+    const parsed = parseRequestBody(adminUpdateRoomHomeOrderSchema, body);
+    const dedupedIds: string[] = [];
+    const seen = new Set<string>();
+    for (const id of parsed.orderedRoomIds) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        dedupedIds.push(id);
+      }
+    }
+
+    const now = new Date();
+    const validIds = await this.prisma.$transaction(async (tx) => {
+      const existingRows = dedupedIds.length
+        ? await tx.roomState.findMany({
+            where: { id: { in: dedupedIds } },
+            select: { id: true }
+          })
+        : [];
+      const existingSet = new Set(existingRows.map((row) => row.id));
+      const orderedExistingIds = dedupedIds.filter((id) => existingSet.has(id));
+
+      await tx.roomState.updateMany({
+        where: orderedExistingIds.length
+          ? { homeOrder: { not: null }, id: { notIn: orderedExistingIds } }
+          : { homeOrder: { not: null } },
+        data: { homeOrder: null, updatedAt: now }
+      });
+
+      for (let index = 0; index < orderedExistingIds.length; index += 1) {
+        const roomId = orderedExistingIds[index]!;
+        await tx.roomState.update({
+          where: { id: roomId },
+          data: { homeOrder: index, updatedAt: now }
+        });
+      }
+
+      return orderedExistingIds;
+    });
+
+    await this.writeAudit(
+      admin.userId,
+      "room.home_order.update",
+      "room",
+      null,
+      validIds.length > 0
+        ? `更新首页房间排列顺序（固定 ${validIds.length} 个房间）`
+        : "恢复首页房间默认自动排序",
+      "success",
+      request
+    );
+
+    return { ok: true as const, orderedRoomIds: validIds };
   }
 
   async roomDetail(roomId: string) {
@@ -309,6 +369,8 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       name: row.name,
       description: row.description,
       visibility: row.visibility,
+      roomType: (row.roomType === "request" || row.roomType === "radio" ? row.roomType : "interactive") as "interactive" | "request" | "radio",
+      homeOrder: typeof row.homeOrder === "number" ? row.homeOrder : null,
       hostId: row.hostId,
       createdAt: row.createdAt.toISOString(),
       playback: row.playback,
@@ -809,6 +871,8 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       description?: string | null;
       createdAt?: Date;
       visibility: string;
+      roomType?: string;
+      homeOrder?: number | null;
       hostId: string;
       members: unknown;
       tracks?: unknown;
@@ -832,6 +896,8 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       description: row.description ?? null,
       createdAt: row.createdAt?.toISOString() ?? null,
       visibility: row.visibility,
+      roomType: (row.roomType === "request" || row.roomType === "radio" ? row.roomType : "interactive") as "interactive" | "request" | "radio",
+      homeOrder: typeof row.homeOrder === "number" ? row.homeOrder : null,
       hostId: row.hostId,
       hostNickname: members.find((member) => member.id === row.hostId)?.nickname ?? null,
       memberCount: members.length,

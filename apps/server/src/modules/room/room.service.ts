@@ -364,6 +364,7 @@ export class RoomService {
           hasPassword: record.room.hasPassword === true,
           visibility: record.room.visibility,
           roomType: record.room.roomType,
+          homeOrder: record.room.homeOrder ?? null,
           directoryHostNickname: host?.nickname ?? "",
           directoryMemberCount: record.room.members.length,
           directoryOnlineMemberCount: onlineMemberCount,

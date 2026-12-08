@@ -43,6 +43,10 @@ export const adminUserSummarySchema = z.object({
   onlineRoomCount: z.number().int().nonnegative()
 });
 
+export const adminUpdateRoomHomeOrderSchema = z.object({
+  orderedRoomIds: z.array(z.string().min(1).max(120)).max(200)
+});
+
 export const adminRoomSummarySchema = z.object({
   id: z.string(),
   joinCode: z.string(),
@@ -50,6 +54,8 @@ export const adminRoomSummarySchema = z.object({
   description: z.string().nullable().optional(),
   createdAt: z.string().datetime().nullable().optional(),
   visibility: z.string(),
+  roomType: z.enum(["interactive", "request", "radio"]).optional(),
+  homeOrder: z.number().int().nonnegative().nullable().optional(),
   hostId: z.string(),
   hostNickname: z.string().nullable(),
   memberCount: z.number().int().nonnegative(),
@@ -251,6 +257,7 @@ export type AdminUserStatus = z.infer<typeof adminUserStatusSchema>;
 export type AdminSession = z.infer<typeof adminSessionSchema>;
 export type AdminUserSummary = z.infer<typeof adminUserSummarySchema>;
 export type AdminRoomSummary = z.infer<typeof adminRoomSummarySchema>;
+export type AdminUpdateRoomHomeOrderRequest = z.infer<typeof adminUpdateRoomHomeOrderSchema>;
 export type AdminIncident = z.infer<typeof adminIncidentSchema>;
 export type AdminOverview = z.infer<typeof adminOverviewSchema>;
 export type AdminPlaybackAction = z.infer<typeof adminPlaybackActionSchema>;

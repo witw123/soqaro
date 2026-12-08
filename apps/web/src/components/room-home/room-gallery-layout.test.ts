@@ -21,6 +21,7 @@ function makeRoom(
     onAir?: boolean;
     queueDepth?: number;
     pendingRequests?: number;
+    homeOrder?: number | null;
   } = {}
 ): RoomDirectoryItem {
   const roomType = overrides.roomType ?? "interactive";
@@ -33,6 +34,7 @@ function makeRoom(
       hasPassword: false,
       visibility: "public",
       roomType,
+      homeOrder: overrides.homeOrder ?? null,
       directoryHostNickname: "Host",
       directoryMemberCount: overrides.online ?? 1,
       directoryOnlineMemberCount: overrides.online ?? 1,
@@ -240,5 +242,38 @@ describe("room-gallery-layout", () => {
     const emptyPrev: ReturnType<typeof makeRoom>[] = [];
     expect(reconcileRoomDirectoryItems(emptyPrev, [])).toBe(emptyPrev);
     expect(reconcileRoomDirectoryItems(reordered, [])).toEqual([]);
+  });
+
+  it("prioritizes admin homeOrder ahead of automatic ranking and preserves exact row slot positions", () => {
+    const autoPopular = makeRoom("popular", {
+      name: "超级热门的长标题前卫摇滚与器乐长篇组曲鉴赏听歌房",
+      description: "非常详细的描述内容，正常情况下会自动占据最宽卡槽",
+      online: 50,
+      playing: true
+    });
+    const pinnedFirst = makeRoom("pin_1", {
+      name: "短房1",
+      description: "短",
+      online: 0,
+      playing: false,
+      homeOrder: 0
+    });
+    const pinnedSecond = makeRoom("pin_2", {
+      name: "短房2",
+      description: "短",
+      online: 1,
+      playing: false,
+      homeOrder: 1
+    });
+
+    const sorted = sortCuratedRooms([autoPopular, pinnedSecond, pinnedFirst], null);
+    expect(sorted.map((entry) => entry.room.id)).toEqual(["pin_1", "pin_2", "popular"]);
+
+    const packed = packRoomsIntoContentMosaic(sorted);
+    expect(packed.map((entry) => ({ id: entry.item.room.id, lgSpan: entry.span.lgSpan }))).toEqual([
+      { id: "pin_1", lgSpan: 5 },
+      { id: "pin_2", lgSpan: 4 },
+      { id: "popular", lgSpan: 3 }
+    ]);
   });
 });

@@ -4,10 +4,13 @@ import { useMemo, useState } from "react";
 import type { AdminRoomSummary } from "@soqaro/shared";
 import { ADMIN_CONFIRM_REASON, adminApi } from "@/lib/network/admin-api";
 import { HealthText, formatTime, translatePlayback } from "../ui";
+import { RoomHomeOrderPanel } from "./room-home-order";
 
 type RoomFilter = "all" | "active" | "playing" | "alert";
+type RoomsViewMode = "directory" | "home-order";
 
 export function Rooms({ rooms, onRefresh }: { rooms: AdminRoomSummary[]; onRefresh: () => Promise<void> }) {
+  const [viewMode, setViewMode] = useState<RoomsViewMode>("directory");
   const [filter, setFilter] = useState<RoomFilter>("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchAction, setBatchAction] = useState<"terminate" | null>(null);
@@ -75,30 +78,71 @@ export function Rooms({ rooms, onRefresh }: { rooms: AdminRoomSummary[]; onRefre
     { id: "alert", label: "告警与异常", count: rooms.filter((r) => r.health === "critical" || r.health === "degraded").length }
   ];
 
+  const pinnedCount = useMemo(
+    () => rooms.filter((r) => typeof r.homeOrder === "number").length,
+    [rooms]
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-xs font-semibold text-foreground">房间目录</h2>
-        {/* 快捷状态筛选 */}
-        <div className="flex items-center gap-1.5">
-          {filterOptions.map((opt) => {
-            const active = filter === opt.id;
-            return (
-              <button
-                key={opt.id}
-                onClick={() => setFilter(opt.id)}
-                className={`px-2.5 py-1 rounded text-xs transition-colors border-[0.5px] ${
-                  active
-                    ? "bg-[var(--slate-5)] text-foreground border-[var(--slate-7)] font-medium"
-                    : "bg-surface text-foreground-muted border-[var(--slate-6)] hover:text-foreground"
-                }`}
-              >
-                {opt.label} ({opt.count})
-              </button>
-            );
-          })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center rounded-md border-[0.5px] border-[var(--slate-6)] bg-[var(--slate-2)] p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode("directory")}
+            className={`rounded px-2.5 py-1 text-xs transition-colors duration-[250ms] ease-out cursor-pointer ${
+              viewMode === "directory"
+                ? "bg-[var(--slate-5)] text-foreground font-medium"
+                : "text-foreground-muted hover:text-foreground"
+            }`}
+          >
+            房间目录
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("home-order")}
+            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors duration-[250ms] ease-out cursor-pointer ${
+              viewMode === "home-order"
+                ? "bg-[var(--slate-5)] text-foreground font-medium"
+                : "text-foreground-muted hover:text-foreground"
+            }`}
+          >
+            <span>首页排列</span>
+            {pinnedCount > 0 ? (
+              <span className="rounded bg-[var(--blue-3)] px-1 font-mono text-xs text-[var(--blue-11)]">
+                {pinnedCount}
+              </span>
+            ) : null}
+          </button>
         </div>
+
+        {/* 快捷状态筛选 */}
+        {viewMode === "directory" ? (
+          <div className="flex items-center gap-1.5">
+            {filterOptions.map((opt) => {
+              const active = filter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  onClick={() => setFilter(opt.id)}
+                  className={`px-2.5 py-1 rounded text-xs transition-colors border-[0.5px] cursor-pointer ${
+                    active
+                      ? "bg-[var(--slate-5)] text-foreground border-[var(--slate-7)] font-medium"
+                      : "bg-surface text-foreground-muted border-[var(--slate-6)] hover:text-foreground"
+                  }`}
+                >
+                  {opt.label} ({opt.count})
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
+
+      {viewMode === "home-order" ? (
+        <RoomHomeOrderPanel rooms={rooms} onRefresh={onRefresh} />
+      ) : (
+        <>
 
       {selected.size ? (
         <div className="rounded-lg border-[0.5px] border-[var(--slate-6)] bg-surface p-3 flex items-center justify-between text-xs">
@@ -202,13 +246,20 @@ export function Rooms({ rooms, onRefresh }: { rooms: AdminRoomSummary[]; onRefre
                     <div className="flex items-center gap-2">
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${signalColor}`} />
                       <div>
-                        <a
-                          href={`/admin/rooms/${encodeURIComponent(room.id)}`}
-                          onClick={(event) => event.stopPropagation()}
-                          className="font-mono font-medium text-foreground hover:underline"
-                        >
-                          {room.joinCode}
-                        </a>
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={`/admin/rooms/${encodeURIComponent(room.id)}`}
+                            onClick={(event) => event.stopPropagation()}
+                            className="font-mono font-medium text-foreground hover:underline"
+                          >
+                            {room.joinCode}
+                          </a>
+                          {typeof room.homeOrder === "number" ? (
+                            <span className="rounded border-[0.5px] border-[var(--blue-6)] bg-[var(--blue-3)] px-1 font-mono text-xs text-[var(--blue-11)]">
+                              首页 #{room.homeOrder + 1}
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="text-xs text-foreground-muted">
                           {room.name || "未命名房间"} / 房主 {room.hostNickname || room.hostId}
                         </div>
@@ -255,6 +306,8 @@ export function Rooms({ rooms, onRefresh }: { rooms: AdminRoomSummary[]; onRefre
           </tbody>
         </table>
       </div>
+        </>
+      )}
     </div>
   );
 }

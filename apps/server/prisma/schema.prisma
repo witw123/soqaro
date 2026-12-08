@@ -116,6 +116,7 @@ model RoomState {
   passwordHash     String?
   visibility       String
   roomType         String          @default("interactive")
+  homeOrder        Int?
   roomRevision     Int      @default(0)
   presenceRevision Int      @default(0)
   playback         Json

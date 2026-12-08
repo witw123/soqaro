@@ -29,13 +29,9 @@ describe("app settings store", () => {
       layout: { sidebarCollapsed: true },
       playback: {
         defaultVolume: 0.8,
-        loudnessNormalization: false,
         playerStyle: "vinyl",
         disableArtworkColor: false,
-        localPlaybackMode: "sequence",
-        preventOfflineAutoLoad: false,
-        streamingOnlyPlayback: false,
-        fullyCachedPlayback: false
+        localPlaybackMode: "sequence"
       }
     });
   });
@@ -131,46 +127,6 @@ describe("app settings store", () => {
   it("normalizes the shared player style preference", () => {
     expect(normalizeSettings({ playback: { playerStyle: "square-cover" } }).playback.playerStyle).toBe("square-cover");
     expect(normalizeSettings({ playback: { playerStyle: "unknown" } }).playback.playerStyle).toBe("vinyl");
-  });
-
-  it("keeps streaming-only and fully cached playback mutually exclusive", () => {
-    expect(normalizeSettings({
-      playback: {
-        streamingOnlyPlayback: true,
-        fullyCachedPlayback: true
-      }
-    }).playback).toMatchObject({
-      streamingOnlyPlayback: true,
-      fullyCachedPlayback: false
-    });
-
-    const values = new Map<string, string>();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: (key: string) => values.get(key) ?? null,
-        setItem: (key: string, value: string) => values.set(key, value),
-        removeItem: (key: string) => values.delete(key)
-      },
-      dispatchEvent: vi.fn()
-    });
-
-    updateAppSettings({ playback: { streamingOnlyPlayback: true } });
-    expect(getAppSettings().playback).toMatchObject({
-      streamingOnlyPlayback: true,
-      fullyCachedPlayback: false
-    });
-
-    updateAppSettings({ playback: { fullyCachedPlayback: true } });
-    expect(getAppSettings().playback).toMatchObject({
-      streamingOnlyPlayback: false,
-      fullyCachedPlayback: true
-    });
-
-    updateAppSettings({ playback: { streamingOnlyPlayback: true } });
-    expect(getAppSettings().playback).toMatchObject({
-      streamingOnlyPlayback: true,
-      fullyCachedPlayback: false
-    });
   });
 
   it("keeps custom layout pages independent and bounded", () => {
@@ -274,19 +230,14 @@ describe("app settings store", () => {
     updateAppSettings({
       layout: { sidebarCollapsed: false },
       playback: {
-        defaultVolume: 2,
-        preventOfflineAutoLoad: true,
-        streamingOnlyPlayback: true
+        defaultVolume: 2
       }
     });
     expect(getAppSettings()).toMatchObject({
       layout: { sidebarCollapsed: false },
       playback: {
         defaultVolume: 1,
-        disableArtworkColor: false,
-        preventOfflineAutoLoad: true,
-        streamingOnlyPlayback: true,
-        fullyCachedPlayback: false
+        disableArtworkColor: false
       }
     });
     expect(values.has(appSettingsStorageKey)).toBe(true);

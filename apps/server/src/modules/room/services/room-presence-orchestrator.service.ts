@@ -8,12 +8,6 @@ import { RoomPresenceService } from "./room-presence.service";
 import { RoomRecordRepository } from "../repositories/room-record.repository";
 import { RedisService } from "../../../infra/redis/redis.service";
 
-/**
- * Serializes room-wide presence transitions. Presence writes share one
- * persisted room revision, so all transitions for a room run through a single
- * promise chain to prevent concurrent members from conflicting in storage and
- * an older disconnect finishing after a newer online update.
- */
 @Injectable()
 export class RoomPresenceOrchestratorService {
   private readonly logger = new Logger(RoomPresenceOrchestratorService.name);
@@ -30,28 +24,23 @@ export class RoomPresenceOrchestratorService {
     private readonly redis: RedisService
   ) {}
 
-  updatePeerPresence(
+  updateMemberPresence(
     roomId: string,
     sessionId: string,
-    peerId: string | null,
-    presenceState: RoomMember["presenceState"] = peerId ? "online" : "offline"
+    presenceState: RoomMember["presenceState"]
   ) {
     return this.enqueuePresenceUpdate(roomId, sessionId, async () => {
       const record = await this.roomRecordRepository.getRoomRecord(roomId);
       assertMember(record, sessionId);
-      return this.applyPeerPresenceUpdate(record, roomId, sessionId, peerId, presenceState);
+      return this.applyMemberPresenceUpdate(record, roomId, sessionId, presenceState);
     });
   }
 
   refreshRealtimePresence(
     roomId: string,
-    sessionId: string,
-    peerId: string
+    sessionId: string
   ): Promise<{ room: RoomRecord["room"] | null; changed: boolean }> {
-    // 心跳续期快速路径:绝大多数心跳都是“仍在线、同一 peerId”的重复续期,
-    // 走同一条房间级 promise 链(与状态翻转保持串行,避免迟到续期复活已清离的
-    // presence),但不进分布式锁、不读房间记录、不构建快照。
-    return this.enqueuePresenceRenewal(roomId, sessionId, peerId).then(async (renewed) => {
+    return this.enqueuePresenceRenewal(roomId, sessionId).then(async (renewed) => {
       if (renewed) {
         return { room: null, changed: false };
       }
@@ -63,19 +52,12 @@ export class RoomPresenceOrchestratorService {
           record.room.members
         );
         const currentPresence = presenceSnapshot.get(sessionId) ?? {
-          peerId: null,
           presenceState: "offline" as const
         };
 
-        if (
-          currentPresence.peerId === peerId &&
-          currentPresence.presenceState === "online"
-        ) {
-          await this.roomPresenceService.setOnline(roomId, sessionId, peerId);
-          await this.roomActivityService.startOrTouch(
-            sessionId,
-            record.room
-          );
+        if (currentPresence.presenceState === "online") {
+          await this.roomPresenceService.setOnline(roomId, sessionId);
+          await this.roomActivityService.startOrTouch(sessionId, record.room);
           return {
             room: record.room,
             changed: false
@@ -83,11 +65,10 @@ export class RoomPresenceOrchestratorService {
         }
 
         return {
-          room: await this.applyPeerPresenceUpdate(
+          room: await this.applyMemberPresenceUpdate(
             record,
             roomId,
             sessionId,
-            peerId,
             "online",
             currentPresence
           ),
@@ -97,19 +78,14 @@ export class RoomPresenceOrchestratorService {
     });
   }
 
-  /**
-   * 在房间级 promise 链上尝试纯续期(仅 Redis TTL + 节流的 activity 触碰)。
-   * 返回 false 表示 presence 与心跳不一致(掉线/重连/换 peerId)或读取失败,
-   * 由调用方回落到完整链路。读与写在同一条链内,天然与断连清理互斥。
-   */
-  private enqueuePresenceRenewal(roomId: string, sessionId: string, peerId: string) {
+  private enqueuePresenceRenewal(roomId: string, sessionId: string) {
     const run = async (): Promise<boolean> => {
       try {
         const current = await this.roomPresenceService.getPresenceFor(roomId, sessionId);
-        if (!current || current.presenceState !== "online" || current.peerId !== peerId) {
+        if (!current || current.presenceState !== "online") {
           return false;
         }
-        await this.roomPresenceService.setOnline(roomId, sessionId, peerId);
+        await this.roomPresenceService.setOnline(roomId, sessionId);
         await this.roomActivityService.touchThrottled(sessionId, roomId);
         return true;
       } catch {
@@ -132,17 +108,9 @@ export class RoomPresenceOrchestratorService {
     return result;
   }
 
-  refreshPresenceLease(roomId: string, sessionId: string, peerId: string) {
-    return this.enqueuePresenceUpdate(roomId, sessionId, async () => {
-      const record = await this.roomRecordRepository.getRoomRecord(roomId);
-      assertMember(record, sessionId);
-      await this.roomPresenceService.setOnline(roomId, sessionId, peerId);
-    });
-  }
-
   enqueuePresenceUpdate<T>(
     roomId: string,
-    sessionId: string,
+    _sessionId: string,
     operation: () => Promise<T>
   ) {
     const key = roomId;
@@ -227,34 +195,25 @@ export class RoomPresenceOrchestratorService {
     }
   }
 
-  private async applyPeerPresenceUpdate(
+  private async applyMemberPresenceUpdate(
     record: RoomRecord,
     roomId: string,
     sessionId: string,
-    peerId: string | null,
     presenceState: RoomMember["presenceState"],
-    knownPresence?: { peerId: string | null; presenceState: RoomMember["presenceState"] }
+    knownPresence?: { presenceState: RoomMember["presenceState"] }
   ) {
-    const currentPresence = knownPresence ??
-      (await this.roomPresenceService.getPresenceSnapshot(roomId, record.room.members)).get(sessionId) ?? {
-        peerId: null,
+    const currentPresence =
+      knownPresence ??
+      (await this.roomPresenceService.getPresenceSnapshot(roomId, record.room.members)).get(
+        sessionId
+      ) ?? {
         presenceState: "offline" as const
       };
 
-    if (
-      currentPresence.peerId === peerId &&
-      currentPresence.presenceState === presenceState
-    ) {
-      if (presenceState === "online" && peerId) {
-        await this.roomPresenceService.setOnline(roomId, sessionId, peerId);
-        if (this.roomPlaybackService.handleSourcePeerOnline(record, sessionId, peerId)) {
-          incrementRoomRevision(record.room);
-          await this.roomRecordRepository.persistRecord(record);
-        }
-        await this.roomActivityService.startOrTouch(
-          sessionId,
-          record.room
-        );
+    if (currentPresence.presenceState === presenceState) {
+      if (presenceState === "online") {
+        await this.roomPresenceService.setOnline(roomId, sessionId);
+        await this.roomActivityService.startOrTouch(sessionId, record.room);
       } else if (presenceState === "reconnecting") {
         await this.roomPresenceService.setReconnecting(roomId, sessionId);
       } else {
@@ -264,13 +223,9 @@ export class RoomPresenceOrchestratorService {
       return record.room;
     }
 
-    if (presenceState === "online" && peerId) {
-      await this.roomPresenceService.setOnline(roomId, sessionId, peerId);
-      this.roomPlaybackService.handleSourcePeerOnline(record, sessionId, peerId);
-      await this.roomActivityService.startOrTouch(
-        sessionId,
-        record.room
-      );
+    if (presenceState === "online") {
+      await this.roomPresenceService.setOnline(roomId, sessionId);
+      await this.roomActivityService.startOrTouch(sessionId, record.room);
     } else if (presenceState === "reconnecting") {
       await this.roomPresenceService.setReconnecting(roomId, sessionId);
     } else {
@@ -282,10 +237,8 @@ export class RoomPresenceOrchestratorService {
         roomId,
         record.room.members
       );
-      const hasOtherOnlineMember = [...activePresence.keys()].some((id) => id !== sessionId);
-      await this.roomPlaybackService.handleSourceDeparture(record, sessionId, {
-        hasOtherOnlineMember
-      });
+      const hasOtherOnlineMember = [...activePresence].some((id) => id !== sessionId);
+      this.roomPlaybackService.pauseIfRoomEmpty(record, hasOtherOnlineMember);
       await this.roomActivityService.stop(sessionId, roomId, record.room);
     }
 

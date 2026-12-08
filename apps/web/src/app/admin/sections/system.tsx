@@ -25,7 +25,6 @@ function summarizeBackup(backup: AdminDatabaseBackup) {
     t.operationalIncidents.length +
     t.adminAuditLogs.length +
     t.roomTombstones.length +
-    t.roomTrackDeletions.length +
     t.roomReactions.length +
     t.userRoomActivities.length;
   const total = Object.values(t).reduce((sum, rows) => sum + rows.length, 0);
@@ -302,11 +301,6 @@ export function System({
               status={(overview?.network.playbackConflicts ?? 0) > 0 ? "degraded" : "healthy"}
             />
             <HealthRow
-              label="WebRTC ICE 穿透失败"
-              value={`${overview?.network.iceFailures ?? 0} 次`}
-              status={(overview?.network.iceFailures ?? 0) > 0 ? "critical" : "healthy"}
-            />
-            <HealthRow
               label="实时广播/同步异常"
               value={`${overview?.network.realtimeFailures ?? 0} 次`}
               status={(overview?.network.realtimeFailures ?? 0) > 0 ? "critical" : "healthy"}
@@ -379,7 +373,7 @@ export function System({
 
       {/* 数据库备份与恢复 */}
       <div className="rounded-lg border-[0.5px] border-[var(--slate-6)] bg-surface">
-        <PanelHeader title="数据库备份与恢复" hint="全部 21 张数据表" />
+        <PanelHeader title="数据库备份与恢复" hint="全部 20 张数据表" />
         <div className="p-3.5 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-foreground-muted">

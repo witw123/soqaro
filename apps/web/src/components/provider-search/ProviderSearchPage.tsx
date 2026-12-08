@@ -13,11 +13,8 @@ import { buildWorkspaceAuthHref } from "@/lib/domain/client-shell";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import {
   localPlaylistTrackId,
-  listMergedLocalPlaylistTracks,
-  toProviderTrackRecord,
-  upsertLocalPlaylistTrack,
-  type LocalPlaylistTrackRecord
-} from "@/features/playlist/local-playlist";
+  toProviderTrackRecord
+} from "@/features/playlist/local-playlist-mappers";
 
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
@@ -132,8 +129,6 @@ export function ProviderSearchPage({
   const [remoteSuggestions, setRemoteSuggestions] = useState<SearchSuggestionItem[]>([]);
   const [remoteHotWords, setRemoteHotWords] = useState<SearchSuggestionItem[]>([]);
   const [pending, setPending] = useState<string | null>(null);
-  const [localTracks, setLocalTracks] = useState<LocalPlaylistTrackRecord[]>([]);
-  const [playbackTracks, setPlaybackTracks] = useState<LocalPlaylistTrackRecord[]>([]);
   const [bilibiliCollections, setBilibiliCollections] = useState<ProviderPlaylistSummary[]>([]);
   const previousTabRef = useRef<ContentTab>("songs");
   const searchRequestRef = useRef(0);
@@ -231,18 +226,6 @@ export function ProviderSearchPage({
     setRemoteHotWords([]);
   }, [activeSession, provider]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void listMergedLocalPlaylistTracks()
-      .then((tracks) => {
-        if (!cancelled) setLocalTracks(tracks);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSession]);
-
   const searchTracksForQuery = useCallback(async (query: string, customTid?: number, page = 1) => {
     const requestId = ++searchRequestRef.current;
     if (!query) {
@@ -332,11 +315,6 @@ export function ProviderSearchPage({
         tags: ["network", "bilibili", "favorite"],
         trackIds: tracks.map((track) => `provider:bilibili:${track.providerTrackId}`)
       });
-      await Promise.all(
-        tracks.map((track) =>
-          upsertLocalPlaylistTrack(toProviderTrackRecord(track)).catch(() => undefined)
-        )
-      );
       setStatusMessage(`收藏夹《${playlistTitle}》（${tracks.length} 首歌曲）已成功导入为网络歌单。`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "导入歌单失败");
@@ -348,9 +326,8 @@ export function ProviderSearchPage({
   async function handleImportBilibiliQueue(tracks: Track[]) {
     try {
       const records = tracks.map((track) => toProviderTrackRecord(track));
-      await Promise.all(records.map((r) => upsertLocalPlaylistTrack(r).catch(() => undefined)));
-      setPlaybackTracks((prev) => [...prev, ...records]);
-      setStatusMessage(`已将 ${tracks.length} 首歌曲添加到播放列表。`);
+      await player.playTracks(records, 0);
+      setStatusMessage(`已将 ${tracks.length} 首歌曲加入并开始播放。`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "加入播放列表失败");
     }
@@ -436,13 +413,8 @@ export function ProviderSearchPage({
 
   const {
     playProviderTrack,
-    queueProviderTrack,
-    downloadTrack
+    queueProviderTrack
   } = useProviderTrackActions({
-    localTracks,
-    setLocalTracks,
-    playbackTracks,
-    setPlaybackTracks,
     player,
     pending,
     setPending,
@@ -482,11 +454,6 @@ export function ProviderSearchPage({
     try {
       const resolvedTrack = await resolveTrackArtwork(track);
       const trackId = localPlaylistTrackId(resolvedTrack);
-      try {
-        await upsertLocalPlaylistTrack(toProviderTrackRecord(resolvedTrack));
-      } catch {
-        // The network playlist remains authoritative when local metadata storage is unavailable.
-      }
       if (option.playlist.trackIds.includes(trackId)) {
         setStatusMessage(`《${resolvedTrack.title}》已在“${option.playlist.title}”中。`);
       } else {
@@ -505,15 +472,10 @@ export function ProviderSearchPage({
 
   function providerTrackActions(): ProviderAlbumTrackActions {
     return {
-      isDownloaded: (track) => localTracks.some((item) => item.id === localPlaylistTrackId(track) && item.availableOffline),
-      isPlayable: (track) => {
-        const localTrack = localTracks.find((item) => item.id === localPlaylistTrackId(track));
-        const cachedTrack = playbackTracks.find((item) => item.id === localPlaylistTrackId(track));
-        return Boolean((localTrack && player.isTrackPlayable(localTrack)) || (cachedTrack && player.isTrackPlayable(cachedTrack)));
-      },
+      isPlayable: () => true,
+      isQueueable: () => true,
       isQueued: (track) => player.queue.some((item) => item.trackId === localPlaylistTrackId(track)),
-      isDownloading: (track) => pending === `download:${track.provider}:${track.providerTrackId}` || pending === `play:${track.provider}:${track.providerTrackId}` || pending === `queue:${track.provider}:${track.providerTrackId}`,
-      onDownload: (track) => void downloadTrack(track),
+      isPreparingPlayback: (track) => pending === `play:${track.provider}:${track.providerTrackId}` || pending === `queue:${track.provider}:${track.providerTrackId}`,
       onAddToQueue: (track) => void queueProviderTrack(track),
       onPlay: (track) => void playProviderTrack(track),
       onAddToPlaylist: (track, anchor) => void openPlaylistPicker(track, anchor),
@@ -536,13 +498,6 @@ export function ProviderSearchPage({
     try {
       const resolvedTracks = await Promise.all(albumToAdd.tracks.map((track) => resolveTrackArtwork(track)));
       const trackIds = resolvedTracks.map((track) => localPlaylistTrackId(track));
-      await Promise.all(resolvedTracks.map(async (track) => {
-        try {
-          await upsertLocalPlaylistTrack(toProviderTrackRecord(track));
-        } catch {
-          // The network playlist remains authoritative when local metadata storage is unavailable.
-        }
-      }));
       const existingIds = new Set(option.playlist.trackIds);
       const nextTrackIds = [...option.playlist.trackIds, ...trackIds.filter((trackId) => !existingIds.has(trackId))];
       const addedCount = nextTrackIds.length - option.playlist.trackIds.length;
@@ -604,13 +559,6 @@ export function ProviderSearchPage({
         tags: ["network", `network:${detail.provider}:${detail.providerPlaylistId}`, ...detail.tags].slice(0, 20),
         trackIds: detail.tracks.map((track) => `provider:${track.provider}:${track.providerTrackId}`)
       });
-      await Promise.all(detail.tracks.map(async (track) => {
-        try {
-          await upsertLocalPlaylistTrack(toProviderTrackRecord(track));
-        } catch {
-          // The saved network playlist remains usable when local metadata storage is unavailable.
-        }
-      }));
       // Also save to user favorite albums if not already favorited, so it appears in "我的收藏"
       const favKey = albumKey(detail.provider, detail.providerPlaylistId);
       if (!favoriteAlbumIds.has(favKey) && activeSession) {
@@ -911,10 +859,9 @@ export function ProviderSearchPage({
               detail={bilibiliPartDetail}
               onBack={() => setBilibiliPartDetail(null)}
               onPlayTrack={playProviderTrack}
-              onDownloadTrack={downloadTrack}
               onImportPlaylist={openPlaylistPicker}
               onPlayAll={(tracks) => {
-                if (tracks.length > 0) void playProviderTrack(tracks[0]);
+                if (tracks.length > 0) void player.playTracks(tracks.map((track) => toProviderTrackRecord(track)), 0);
               }}
               pendingTrackId={pending}
               isFavorite={isFavoriteTrack}
@@ -1014,9 +961,7 @@ export function ProviderSearchPage({
               <SongsResults
                 results={results}
                 pending={pending}
-                localTracks={localTracks}
                 onAlbum={loadAlbumForTrack}
-                onDownload={downloadTrack}
                 onImportPlaylist={openPlaylistPicker}
                 isFavorite={isFavoriteTrack}
                 isTogglingFavorite={(track) => pendingFavoriteKey === `${track.provider}:${track.providerTrackId}`}

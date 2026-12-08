@@ -10,7 +10,6 @@ describe("track-quality", () => {
     expect(canAdjustAudioQualityForTrack({ sourceType: "netease", sourceRef: { provider: "netease", trackId: "123" } })).toBe(true);
     expect(canAdjustAudioQualityForTrack({ sourceType: "qqmusic", sourceRef: { provider: "qqmusic", trackId: "abc" } })).toBe(true);
     expect(canAdjustAudioQualityForTrack({ sourceType: "bilibili", sourceRef: { provider: "bilibili", trackId: "BV1" } })).toBe(false);
-    expect(canAdjustAudioQualityForTrack({ sourceType: "local_upload" })).toBe(false);
     expect(canAdjustAudioQualityForTrack({ sourceType: "alist", sourceRef: { provider: "alist", trackId: "/a.flac" } })).toBe(false);
   });
 

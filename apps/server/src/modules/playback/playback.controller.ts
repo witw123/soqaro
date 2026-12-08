@@ -19,7 +19,7 @@ import { AuthService } from "../auth/auth.service";
 import { RoomRealtimePublisher } from "../room/services/room-realtime.publisher";
 import { RoomService } from "../room/room.service";
 
-type PlaybackAction = "play" | "pause" | "seek" | "next" | "prev" | "gapless-next" | "set-mode";
+type PlaybackAction = "play" | "pause" | "seek" | "next" | "prev" | "set-mode";
 
 type PlaybackRateLimitBucket = {
   timestamps: number[];
@@ -57,10 +57,8 @@ export class PlaybackController {
       action: PlaybackAction;
       trackId?: string;
       queueItemId?: string;
-      playbackAssetId?: string;
       positionMs?: number;
       playbackMode?: import("@soqaro/shared").PlaybackMode;
-      actorPeerId?: string;
       expectedVersion?: number;
     }
   ) {
@@ -118,20 +116,6 @@ export class PlaybackController {
       throw new HttpException(
         createApiErrorResponse(errorCodes.playbackVersionConflict, conflictMessage),
         HttpStatus.CONFLICT
-      );
-    }
-
-    if (message.includes("Track owner is not online")) {
-      throw new HttpException(
-        createApiErrorResponse(errorCodes.trackOwnerOffline, message),
-        HttpStatus.CONFLICT
-      );
-    }
-
-    if (message.includes("Playback asset does not belong")) {
-      throw new HttpException(
-        createApiErrorResponse(errorCodes.validationFailed, message),
-        HttpStatus.BAD_REQUEST
       );
     }
 

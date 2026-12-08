@@ -1,16 +1,12 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { Check, CheckSquare, Copy, GripVertical, Play, Plus, Save, Trash2 } from "lucide-react";
+import { Check, CheckSquare, Copy, GripVertical, Play, Plus, Trash2 } from "lucide-react";
 import type { AuthSession, RoomMember, TrackMeta } from "@soqaro/shared";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { Button } from "@/components/ui/button";
-import type { UploadedTrack } from "@/features/library/audio-utils";
-import { listRoomPlaylistTrackIndex, providerTrackKey } from "@/features/playlist/local-playlist";
 import { reorderWithPosition } from "@/components/bottom-player/PlayerQueueDrawer";
 import { findScrollableContainer, useDragAutoScroll } from "@/features/room/hooks/use-drag-auto-scroll";
-import { LocalAudioImport } from "./LocalAudioImport";
-import { TrackDistributionBadge } from "./TrackDistributionBadge";
 import { TrackContextMenu, type ContextMenuItem } from "@/components/ui/TrackContextMenu";
 import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
@@ -20,24 +16,18 @@ type TrackListSectionProps = {
   roomId?: string | null;
   tracks: TrackMeta[];
   members?: Array<Pick<RoomMember, "id" | "presenceState">> | null;
-  uploadedTracks: Record<string, UploadedTrack>;
-  localFolderName: string | null;
-  localSavedFileHashes: string[];
   canControlPlayback: boolean;
   canManageLibrary: boolean;
   canManageAllTracks?: boolean;
   canAddToQueue: boolean;
   activeSession: AuthSession | null;
-  onFilesSelected: (files: FileList | File[] | null) => Promise<void>;
   onAddToQueue: (trackId: string) => Promise<unknown>;
-  onSaveTrackToLocal: (track: TrackMeta) => Promise<void>;
   onDeleteTrack: (trackId: string) => Promise<void>;
   onDeleteTracks?: (trackIds: string[]) => Promise<unknown>;
   onPlayTrack: (trackId: string) => Promise<void>;
   onReorderTracks?: (trackIds: string[]) => Promise<void>;
   onBatchAddToQueue?: (trackIds: string[]) => Promise<unknown>;
   onRefreshRoom?: () => Promise<unknown>;
-  hideLocalAudioImport?: boolean;
 };
 
 export type LibraryTrackFilter = "all" | "mine" | "others";
@@ -57,21 +47,13 @@ export function filterLibraryTracks<T extends Pick<TrackMeta, "ownerSessionId">>
 }
 
 function TrackListSectionBase({
-  roomId,
   tracks,
-  members,
-  uploadedTracks,
-  localFolderName,
-  localSavedFileHashes,
   canControlPlayback,
   canManageLibrary,
   canManageAllTracks,
   canAddToQueue,
   activeSession,
-  hideLocalAudioImport,
-  onFilesSelected,
   onAddToQueue,
-  onSaveTrackToLocal,
   onDeleteTrack,
   onDeleteTracks,
   onPlayTrack,
@@ -85,7 +67,6 @@ function TrackListSectionBase({
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
   const [showBatchDeleteConfirm, setShowBatchDeleteConfirm] = useState(false);
-  const [cachedArtworkByTrackId, setCachedArtworkByTrackId] = useState<Map<string, string>>(new Map());
   const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<{
     trackId: string;
@@ -95,7 +76,6 @@ function TrackListSectionBase({
     track: TrackMeta;
     position: { x: number; y: number };
     canDelete: boolean;
-    isSaved: boolean;
   } | null>(null);
   const canReorderTracks = canManageLibrary && Boolean(onReorderTracks);
 
@@ -114,13 +94,6 @@ function TrackListSectionBase({
       disabled: !canAddToQueue || pendingAction !== null,
       onSelect: () => void runAction(`queue:${contextMenu.track.id}`, () => onAddToQueue(contextMenu.track.id))
     },
-    ...(contextMenu.isSaved ? [] : [{
-      id: "save-local",
-      label: "保存到本地",
-      icon: <Save size={14} />,
-      disabled: pendingAction !== null,
-      onSelect: () => void runAction(`save:${contextMenu.track.id}`, () => onSaveTrackToLocal(contextMenu.track))
-    }]),
     {
       id: "copy",
       label: "复制歌曲信息",
@@ -368,23 +341,6 @@ function TrackListSectionBase({
     });
   };
 
-  const handleBatchSaveToLocal = async () => {
-    if (selectedTrackIds.size === 0) return;
-    const selectedTracks = tracks.filter((t) => selectedTrackIds.has(t.id));
-    await runAction("batch-save", async () => {
-      for (const track of selectedTracks) {
-        const isSaved = localSavedFileHashes.includes(track.fileHash);
-        const canSave = !!activeSession && (
-          track.ownerSessionId === activeSession.userId ||
-          (track.sourceType !== "local_upload" && !!track.sourceRef)
-        );
-        if (!isSaved && canSave) {
-          await onSaveTrackToLocal(track);
-        }
-      }
-    });
-  };
-
   const deletableSelectedTracks = tracks.filter((t) =>
     selectedTrackIds.has(t.id) &&
     canDeleteLibraryTrack({
@@ -435,25 +391,6 @@ function TrackListSectionBase({
   const renderedTracks = visibleTracks.slice(0, renderedCount);
   renderedTracksRef.current = renderedTracks;
 
-  useEffect(() => {
-    let cancelled = false;
-    void listRoomPlaylistTrackIndex()
-      .then((index) => {
-        if (cancelled) return;
-        const artworkByTrackId = new Map<string, string>();
-        for (const [trackId, record] of index) {
-          if (record.artworkUrl) artworkByTrackId.set(trackId, record.artworkUrl);
-          if (record.providerTrackId && (record.provider === "netease" || record.provider === "qqmusic") && record.artworkUrl) {
-            artworkByTrackId.set(providerTrackKey(record.provider, record.providerTrackId), record.artworkUrl);
-          }
-        }
-        setCachedArtworkByTrackId(artworkByTrackId);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
   const runAction = async (key: string, action: () => Promise<unknown>) => {
     if (pendingAction) return;
     setPendingAction(key);
@@ -486,12 +423,6 @@ function TrackListSectionBase({
         }
       }}
     >
-      {!hideLocalAudioImport ? (
-        <LocalAudioImport
-          disabled={!canManageLibrary || pendingAction !== null}
-          onFilesSelected={(files) => runAction("upload", () => onFilesSelected(files))}
-        />
-      ) : null}
 
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
@@ -599,21 +530,6 @@ function TrackListSectionBase({
                 <span>加入队列</span>
               </Button>
 
-              {localFolderName ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-testid="library-batch-save-button"
-                  disabled={selectedTrackIds.size === 0 || pendingAction !== null}
-                  onClick={() => void handleBatchSaveToLocal()}
-                  className="h-6.5 px-2 text-xs text-foreground-muted hover:text-foreground hover:bg-surface-hover/80"
-                  title="将选中的歌曲保存到本地目录"
-                >
-                  <Save size={12} className="mr-1" />
-                  <span>保存本地</span>
-                </Button>
-              ) : null}
-
               {canManageLibrary ? (
                 <Button
                   variant="ghost"
@@ -643,18 +559,7 @@ function TrackListSectionBase({
                 isHost: canManageAllTracks,
                 hasLibraryPermission: canManageLibrary
               });
-              const uploadedTrack = uploadedTracks[track.id] ?? null;
-              const isUploadedLocally = !!uploadedTrack;
-              const isSavedLocally = localSavedFileHashes.includes(track.fileHash);
-              const canSaveToSelectedFolder = Boolean(localFolderName);
-              const canSaveLocalTrack = !!activeSession && (
-                track.ownerSessionId === activeSession.userId ||
-                (track.sourceType !== "local_upload" && !!track.sourceRef)
-              );
-              const cachedArtworkKey = track.sourceRef
-                ? providerTrackKey(track.sourceRef.provider, track.sourceRef.trackId)
-                : track.id;
-              const artworkUrl = track.artworkUrl ?? cachedArtworkByTrackId.get(cachedArtworkKey) ?? null;
+              const artworkUrl = track.artworkUrl ?? null;
 
               return (
                 <article
@@ -678,8 +583,7 @@ function TrackListSectionBase({
                     setContextMenu({
                       track,
                       position: { x: event.clientX, y: event.clientY },
-                      canDelete: canDeleteTrack,
-                      isSaved: isSavedLocally
+                      canDelete: canDeleteTrack
                     });
                   }}
                   onDragStart={(event) => {
@@ -785,13 +689,6 @@ function TrackListSectionBase({
                     ) : null}
                     <div className="relative shrink-0">
                       <TrackArtwork artworkUrl={artworkUrl} title={track.title} />
-                      <TrackDistributionBadge
-                        roomId={roomId}
-                        track={track}
-                        members={members}
-                        currentSessionId={activeSession?.userId ?? null}
-                        onPlay={canControlPlayback && pendingAction === null ? () => void runAction(`play:${track.id}`, () => onPlayTrack(track.id)) : undefined}
-                      />
                     </div>
                   </div>
 
@@ -834,31 +731,6 @@ function TrackListSectionBase({
                       </Button>
                     ) : null}
 
-                    {canSaveLocalTrack ? (
-                      <Button
-                        data-testid="track-save-local-button"
-                        data-track-id={track.id}
-                        variant="ghost"
-                        className={`h-8 w-8 shrink-0 !rounded-none bg-transparent p-0 hover:bg-transparent sm:h-7 sm:w-7 ${isSavedLocally ? "text-accent hover:text-accent" : canSaveToSelectedFolder ? "" : "text-foreground-muted/60"}`}
-                        disabled={pendingAction !== null}
-                        onClick={() => void runAction(`save:${track.id}`, () => onSaveTrackToLocal(track))}
-                        aria-label={isSavedLocally
-                          ? `《${track.title}》已保存到本地`
-                          : canSaveToSelectedFolder
-                            ? `保存《${track.title}》到本地`
-                            : `《${track.title}》需要先选择本地保存目录`}
-                        title={isSavedLocally ? "已保存到本地" : canSaveToSelectedFolder ? "保存到本地" : "先选择本地保存目录"}
-                        type="button"
-                        size="icon"
-                      >
-                        {isSavedLocally ? (
-                          <Check size={15} aria-hidden="true" />
-                        ) : (
-                          <Save size={15} aria-hidden="true" />
-                        )}
-                      </Button>
-                    ) : null}
-
                     <Button
                       data-testid="track-add-queue-button"
                       data-track-id={track.id}
@@ -886,14 +758,7 @@ function TrackListSectionBase({
                       <TrackQualityTag track={track} />
                     </p>
                     <p className="truncate text-xs text-foreground-muted/60">
-                      <span
-                        className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${
-                          isUploadedLocally
-                            ? "bg-green-500"
-                            : "bg-blue-500"
-                        }`}
-                      />
-                      {track.ownerNickname} 上传
+                      {track.ownerNickname} 添加
                     </p>
                   </div>
                 </article>

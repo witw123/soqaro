@@ -16,7 +16,6 @@ function createRoomRecord(roomRevision: number): RoomRecord {
         nickname: "Host",
         role: "host",
         joinedAt: "2026-01-01T00:00:00.000Z",
-        peerId: null,
         presenceState: "offline"
       }
     ],
@@ -26,9 +25,6 @@ function createRoomRecord(roomRevision: number): RoomRecord {
       status: "paused",
       currentTrackId: null,
       currentQueueItemId: null,
-      sourceSessionId: "host_1",
-      sourcePeerId: null,
-      sourceTrackId: null,
       positionMs: 0,
       startedAt: null,
       queueVersion: 1,
@@ -454,33 +450,21 @@ describe("RoomRecordRepository", () => {
           id: "room_1",
           hostId: "host_1",
           joinCode: "ABC123",
-          visibility: "public",
+          visibility: "invalid_visibility",
           presenceRevision: 0,
           roomRevision: 1,
           playback: {
             status: "paused",
             currentTrackId: null,
             currentQueueItemId: null,
-            sourceSessionId: "host_1",
-            sourcePeerId: null,
-            sourceTrackId: null,
             positionMs: 0,
             startedAt: null,
             queueVersion: 1,
             playbackRevision: 1,
             mediaEpoch: 0
           },
-          members: [
-            {
-              id: "host_1",
-              nickname: "Host",
-              role: "host",
-              joinedAt: "2026-01-01T00:00:00.000Z",
-              peerId: null,
-              presenceState: "offline"
-            }
-          ],
-          tracks: [{ id: "track_bad" }],
+          members: [],
+          tracks: [],
           queue: []
         }))
       }

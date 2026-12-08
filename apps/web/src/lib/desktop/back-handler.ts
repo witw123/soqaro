@@ -69,10 +69,6 @@ export function resolveBackNavigation(input: {
   if (pathname.startsWith("/room/")) {
     return { action: "navigate", target: "/app" };
   }
-  if (pathname === "/app/profile/playlists") {
-    // 二级页的父级是它所在的板块,不是大厅。
-    return { action: "navigate", target: "/app/profile" };
-  }
   if (pathname.startsWith("/app/")) {
     return { action: "navigate", target: "/app" };
   }

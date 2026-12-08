@@ -5,7 +5,7 @@ import type { AlistAudioItem, AlistConfig } from "@soqaro/shared";
 import { useAlistStorage } from "@/features/settings/use-alist-storage";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import { useLocalPlayer } from "@/features/playback/local-player-context";
-import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist";
+import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import {
   Dialog,
   DialogContent,
@@ -138,15 +138,11 @@ export function AlistPlaylistsView() {
       artist: item.artist,
       album: item.album ?? null,
       durationMs: 0,
-      mimeType: item.ext ? `audio/${item.ext}` : "audio/mpeg",
-      sizeBytes: item.sizeBytes,
       artworkUrl: null,
       lyrics,
       provider: "alist",
       providerTrackId: item.path,
-      fileHash: `alist:${item.path}`,
-      fileName: streamUrl,
-      availableOffline: false,
+      streamUrl,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };

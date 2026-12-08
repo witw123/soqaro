@@ -310,7 +310,7 @@ function getNextAutopilotTrack(snapshot: RoomSnapshot): RadioAutopilotNextTrack 
     artworkUrl: track.artworkUrl,
     durationMs: track.durationMs,
     provider: track.sourceRef.provider,
-    preloadStatus: track.playbackAsset ? "ready" : "preloading"
+    preloadStatus: "ready"
   };
 }
 

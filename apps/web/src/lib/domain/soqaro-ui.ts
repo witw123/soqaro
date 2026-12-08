@@ -73,8 +73,8 @@ export function normalizeRoomMembers(members: RoomMember[]) {
       continue;
     }
 
-    const currentScore = presencePriority[current.presenceState] + (current.peerId ? 1 : 0);
-    const candidateScore = presencePriority[member.presenceState] + (member.peerId ? 1 : 0);
+    const currentScore = presencePriority[current.presenceState];
+    const candidateScore = presencePriority[member.presenceState];
     if (candidateScore >= currentScore) {
       byMemberId.set(member.id, member);
     }
@@ -119,7 +119,6 @@ export function areSameRoomMembers(
       incomingMember.nickname !== member.nickname ||
       incomingMember.role !== member.role ||
       incomingMember.joinedAt !== member.joinedAt ||
-      incomingMember.peerId !== member.peerId ||
       incomingMember.presenceState !== member.presenceState ||
       JSON.stringify(getRoomMemberPermissions(incomingMember)) !== JSON.stringify(getRoomMemberPermissions(member))
     ) {
@@ -167,17 +166,13 @@ export function isSamePlaybackSnapshot(
     current.status === incoming.status &&
     current.currentTrackId === incoming.currentTrackId &&
     current.currentQueueItemId === incoming.currentQueueItemId &&
-    current.sourceSessionId === incoming.sourceSessionId &&
-    current.sourcePeerId === incoming.sourcePeerId &&
-    current.sourceTrackId === incoming.sourceTrackId &&
     current.positionMs === incoming.positionMs &&
     current.startedAt === incoming.startedAt &&
     current.queueVersion === incoming.queueVersion &&
     current.playbackRevision === incoming.playbackRevision &&
     current.mediaEpoch === incoming.mediaEpoch &&
     (current.playbackMode ?? "sequence") === (incoming.playbackMode ?? "sequence") &&
-    (current.nextQueueItemId ?? null) === (incoming.nextQueueItemId ?? null) &&
-    JSON.stringify(current.gaplessNext ?? null) === JSON.stringify(incoming.gaplessNext ?? null)
+    (current.nextQueueItemId ?? null) === (incoming.nextQueueItemId ?? null)
   );
 }
 
@@ -282,8 +277,6 @@ export function toUserFacingError(error: unknown) {
         return "当前账号没有执行这个房间操作的权限。";
       case errorCodes.roomNotFound:
         return "房间不存在或已经被删除。";
-      case errorCodes.trackOwnerOffline:
-        return "这首歌的上传者当前不在线，暂时无法播放。";
       case errorCodes.playbackVersionConflict:
         return "房间播放状态刚刚被别人改动，请稍后再试。";
       case errorCodes.realtimeUnavailable:

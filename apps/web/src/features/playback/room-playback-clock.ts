@@ -10,17 +10,10 @@ type RoomPlaybackClockState = {
   calibratedAtMs: number | null;
 };
 
-export type RoomPlaybackBarrierClock = {
-  blocked: boolean;
-  holdPositionMs: number | null;
-  resumeAtMs: number | null;
-};
-
 type RoomPlaybackClockPlayback = {
-  status: "playing" | "paused" | "buffering";
+  status: "playing" | "paused";
   positionMs: number;
   startedAt?: string | null;
-  startAt?: string | null;
 };
 
 const roomPlaybackClockState: RoomPlaybackClockState = {
@@ -34,11 +27,7 @@ const calibrationRefreshMs = 60_000;
 export function calibrateRoomPlaybackClock(input: RoomPlaybackClockCalibrationInput) {
   const serverNowMs = input.serverNow ? new Date(input.serverNow).getTime() : Number.NaN;
   const roundTripMs = input.responseReceivedAtMs - input.requestStartedAtMs;
-  if (
-    !Number.isFinite(serverNowMs) ||
-    !Number.isFinite(roundTripMs) ||
-    roundTripMs < 0
-  ) {
+  if (!Number.isFinite(serverNowMs) || !Number.isFinite(roundTripMs) || roundTripMs < 0) {
     return false;
   }
 
@@ -65,28 +54,15 @@ export function getRoomPlaybackClockNowMs(clientNowMs = Date.now()) {
 export function resolveRoomPlaybackPositionMs(
   playback: RoomPlaybackClockPlayback,
   durationMs: number,
-  nowMs = getRoomPlaybackClockNowMs(),
-  barrier?: Pick<RoomPlaybackBarrierClock, "holdPositionMs" | "resumeAtMs"> | null
+  nowMs = getRoomPlaybackClockNowMs()
 ) {
-  const clamp = (value: number) => durationMs > 0
-    ? Math.min(Math.max(0, value), durationMs)
-    : Math.max(0, value);
+  const clamp = (value: number) =>
+    durationMs > 0 ? Math.min(Math.max(0, value), durationMs) : Math.max(0, value);
   if (playback.status !== "playing") {
     return clamp(playback.positionMs);
   }
 
-  const holdPositionMs = barrier?.holdPositionMs;
-  if (typeof holdPositionMs === "number" && Number.isFinite(holdPositionMs)) {
-    const resumeAtMs = barrier?.resumeAtMs;
-    const elapsedAfterResume = typeof resumeAtMs === "number" &&
-      Number.isFinite(resumeAtMs)
-      ? Math.max(0, nowMs - resumeAtMs)
-      : 0;
-    return clamp(holdPositionMs + elapsedAfterResume);
-  }
-
-  const anchorAt = playback.startedAt ?? playback.startAt ?? null;
-  const anchorMs = anchorAt ? Date.parse(anchorAt) : Number.NaN;
+  const anchorMs = playback.startedAt ? Date.parse(playback.startedAt) : Number.NaN;
   if (!Number.isFinite(anchorMs)) {
     return clamp(playback.positionMs);
   }

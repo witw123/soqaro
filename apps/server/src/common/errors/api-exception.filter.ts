@@ -189,13 +189,6 @@ export function mapErrorCode(message: string, status?: number): ErrorCode {
   }
 
   if (
-    message.includes("Track owner is not online") ||
-    message.includes("All track uploaders must be online")
-  ) {
-    return errorCodes.trackOwnerOffline;
-  }
-
-  if (
     message.includes("Room not found") ||
     message.includes("room.snapshot.missing") ||
     message.includes("Track not found") ||
@@ -238,8 +231,7 @@ export function mapErrorCode(message: string, status?: number): ErrorCode {
     message.includes("Queue reorder payload does not match") ||
     message.includes("No tracks from this playlist are available") ||
     message.includes("当前房间不支持点歌") ||
-    message.includes("already playing") ||
-    message.includes("Gapless transition is not ready")
+    message.includes("already playing")
   ) {
     return errorCodes.validationFailed;
   }
@@ -275,7 +267,6 @@ export function mapErrorStatus(code: ErrorCode): number {
     case errorCodes.roomNotFound:
       return HttpStatus.NOT_FOUND;
     case errorCodes.playbackVersionConflict:
-    case errorCodes.trackOwnerOffline:
       return HttpStatus.CONFLICT;
     case errorCodes.unauthorizedRoomAction:
       return HttpStatus.FORBIDDEN;

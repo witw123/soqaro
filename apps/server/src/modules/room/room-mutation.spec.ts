@@ -37,7 +37,6 @@ function createRecord(overrides: {
     nickname: member.nickname,
     role: member.role,
     joinedAt: "2026-07-31T00:00:00.000Z",
-    peerId: null,
     presenceState: "offline" as const,
     permissions: member.permissions
   }));
@@ -59,11 +58,6 @@ function createRecord(overrides: {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        playbackAssetId: null,
-        startAt: null,
-        sourceSessionId: null,
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 1,

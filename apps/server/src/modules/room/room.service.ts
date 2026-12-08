@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   createApiErrorResponse,
   errorCodes,
+  getRoomRequiredLoginProviders,
   type PlaybackSnapshot,
   type Playlist,
   type RoomDirectoryItem,
@@ -216,30 +217,17 @@ export class RoomService {
   ): Promise<RoomSyncResponse> {
     const termination = await this.roomRecordRepository.getRoomTermination(roomId);
     if (termination) {
-      const deletedAt = new Date().toISOString();
       return {
         roomId,
         roomDeleted: true,
         roomRevision: 0,
-        snapshot: null,
-        deletedTracks: termination.trackIds.map((trackId) => ({
-          roomId,
-          trackId,
-          fileHash: null,
-          originalAssetId: null,
-          playbackAssetId: null,
-          roomRevision: 0,
-          deletedAt
-        }))
+        snapshot: null
       };
     }
 
     const record = await this.roomRecordRepository.getRoomRecord(roomId);
     this.assertCanReadRoomSnapshot(record, sessionId);
 
-    // 未变化短路:客户端 revision 未落后时跳过全量快照构建与序列化。
-    // 房间任何内容变更(含曲库删除)都会推进 roomRevision,因此 revision
-    // 未变即 deletedTracks 也为空。
     const currentRevision = record.room.roomRevision ?? 0;
     if (sinceRevision > 0 && currentRevision <= Math.floor(sinceRevision)) {
       return {
@@ -247,22 +235,16 @@ export class RoomService {
         roomDeleted: false,
         roomRevision: currentRevision,
         snapshot: null,
-        deletedTracks: [],
         unchanged: true
       };
     }
 
     const snapshot = await this.roomSnapshotService.buildSnapshot(record, playlists);
-    const deletedTracks = await this.roomRecordRepository.listTrackDeletions(
-      roomId,
-      Math.max(0, Math.floor(sinceRevision))
-    );
     return {
       roomId,
       roomDeleted: false,
       roomRevision: snapshot.room.roomRevision ?? 0,
-      snapshot,
-      deletedTracks
+      snapshot
     };
   }
 
@@ -359,7 +341,7 @@ export class RoomService {
       const host = record.room.members.find((member) => member.id === record.room.hostId);
       const onlineMemberCount = record.room.members.reduce((count, member) => {
         const presence = presenceSnapshot.get(member.id);
-        return presence?.presenceState === "online" && !!presence.peerId ? count + 1 : count;
+        return presence?.presenceState === "online" ? count + 1 : count;
       }, 0);
       const currentTrack = record.room.playback.currentTrackId
         ? record.tracks.find((track) => track.id === record.room.playback.currentTrackId) ?? null
@@ -367,6 +349,11 @@ export class RoomService {
       const isOnAir = record.room.roomType === "radio" &&
         record.room.playback.status === "playing" &&
         !!currentTrack;
+      const directoryRequiredProviders = getRoomRequiredLoginProviders({
+        tracks: record.tracks,
+        queue: record.queue,
+        currentTrackId: record.room.playback.currentTrackId
+      });
 
       return {
         room: {
@@ -396,6 +383,7 @@ export class RoomService {
                 artworkUrl: currentTrack.artworkUrl
               }
             : null,
+          directoryRequiredProviders,
           playbackStatus: record.room.playback.status
         }
       };
@@ -445,19 +433,6 @@ export class RoomService {
     await this.roomRecordRepository.setRecentRoomForSession(sessionId, roomId);
   }
 
-  async handleDuplicateSessionReplacement(roomId: string, sessionId: string) {
-    const record = await this.roomRecordRepository.getRoomRecord(roomId);
-    assertMember(record, sessionId);
-
-    if (!this.roomPlaybackService.pausePlaybackForSessionReplacement(record, sessionId)) {
-      return record.room.playback;
-    }
-
-    incrementRoomRevision(record.room);
-    await this.roomRecordRepository.persistRecord(record);
-    return record.room.playback;
-  }
-
   isRealtimeAvailable() {
     const redis = this.redis as RedisService & {
       isPubSubAvailable?: () => boolean;
@@ -499,13 +474,11 @@ export class RoomService {
   async updatePlayback(
     roomId: string,
     input: {
-      action: "play" | "pause" | "seek" | "next" | "prev" | "gapless-next" | "set-mode";
+      action: "play" | "pause" | "seek" | "next" | "prev" | "set-mode";
       trackId?: string;
       queueItemId?: string;
-      playbackAssetId?: string;
       positionMs?: number;
       actorSessionId?: string;
-      actorPeerId?: string;
       expectedVersion?: number;
       playbackMode?: import("@soqaro/shared").PlaybackMode;
     }
@@ -522,13 +495,6 @@ export class RoomService {
         throw new Error("Only the host can control playback in this room.");
       }
       assertPermission(record, input.actorSessionId, "player");
-      if (input.actorPeerId) {
-        await this.presenceOrchestrator.refreshPresenceLease(
-          roomId,
-          input.actorSessionId,
-          input.actorPeerId
-        );
-      }
     }
     const expectedVersion = input.expectedVersion ?? record.room.playback.playbackRevision;
     if (record.room.playback.playbackRevision !== expectedVersion) {
@@ -540,10 +506,6 @@ export class RoomService {
     return { ...playback, roomRevision: record.room.roomRevision };
   }
 
-  /**
-   * Server watchdog entry: advance rooms at a scheduled gapless transition or after
-   * the current track has passed durationMs without a client next call.
-   */
   async advanceEndedPlaybacks(): Promise<
     Array<{
       roomId: string;
@@ -555,10 +517,6 @@ export class RoomService {
       return [];
     }
 
-    // Only rooms with status === "playing" are scanned here (DB-side filter
-    // + cache reuse). Rooms whose track has not finished yet are skipped via
-    // the pure isPlaybackAdvanceDue predicate, so a steady-state tick costs
-    // one cheap probe query instead of a full directory re-parse.
     const records = await this.roomRecordRepository.listPlayingRoomRecords();
     const advanced: Array<{
       roomId: string;
@@ -575,16 +533,14 @@ export class RoomService {
       }
 
       try {
-        // Re-load so CAS uses the freshest revision under concurrent host controls.
         const record = await this.roomRecordRepository.getRoomRecord(listed.room.id);
-        const didGaplessAdvance = await this.roomPlaybackService.advanceGaplessIfDue(record);
-        const didAdvance = didGaplessAdvance || await this.roomPlaybackService.advanceIfTrackEnded(record);
+        const didAdvance = await this.roomPlaybackService.advanceIfTrackEnded(record);
         if (!didAdvance) {
           continue;
         }
         incrementRoomRevision(record.room);
         await this.roomRecordRepository.persistRecord(record);
-        const playback = await this.roomPlaybackService.buildPlaybackForSnapshot(record);
+        const playback = this.roomPlaybackService.buildPlaybackForSnapshot(record);
         advanced.push({ roomId: record.room.id, playback, roomRevision: record.room.roomRevision ?? 0 });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -700,22 +656,6 @@ export class RoomService {
     return this.contentService.registerTracks(roomId, sessionId, inputs);
   }
 
-  prepareTrackAsset(
-    roomId: string,
-    sessionId: string,
-    input: import("@soqaro/shared").PrepareTrackAssetRequest
-  ) {
-    return this.contentService.prepareTrackAsset(roomId, sessionId, input);
-  }
-
-  reportTrackAssetUnavailable(
-    roomId: string,
-    sessionId: string,
-    input: import("@soqaro/shared").ReportTrackAssetUnavailableRequest
-  ) {
-    return this.contentService.reportTrackAssetUnavailable(roomId, sessionId, input);
-  }
-
   removeTrack(roomId: string, sessionId: string, trackId: string) {
     return this.contentService.removeTrack(roomId, sessionId, trackId);
   }
@@ -770,16 +710,15 @@ export class RoomService {
 
   // ── Presence facade ────────────────────────────────────────────────────────
 
-  updatePeerPresence(
+  updateMemberPresence(
     roomId: string,
     sessionId: string,
-    peerId: string | null,
-    presenceState: RoomMember["presenceState"] = peerId ? "online" : "offline"
+    presenceState: RoomMember["presenceState"]
   ) {
-    return this.presenceOrchestrator.updatePeerPresence(roomId, sessionId, peerId, presenceState);
+    return this.presenceOrchestrator.updateMemberPresence(roomId, sessionId, presenceState);
   }
 
-  refreshRealtimePresence(roomId: string, sessionId: string, peerId: string) {
-    return this.presenceOrchestrator.refreshRealtimePresence(roomId, sessionId, peerId);
+  refreshRealtimePresence(roomId: string, sessionId: string) {
+    return this.presenceOrchestrator.refreshRealtimePresence(roomId, sessionId);
   }
 }

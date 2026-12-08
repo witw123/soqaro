@@ -4,7 +4,7 @@ describe("RoomPresenceService", () => {
   it("loads all member presence entries with one Redis batch read", async () => {
     const redis = {
       getStrings: jest.fn().mockResolvedValue([
-        JSON.stringify({ peerId: "peer_host", presenceState: "online" }),
+        JSON.stringify({ presenceState: "online" }),
         null
       ]),
       getString: jest.fn()
@@ -17,7 +17,6 @@ describe("RoomPresenceService", () => {
         nickname: "Host",
         role: "host",
         joinedAt: "2026-07-13T00:00:00.000Z",
-        peerId: null,
         presenceState: "offline"
       },
       {
@@ -25,7 +24,6 @@ describe("RoomPresenceService", () => {
         nickname: "Member",
         role: "member",
         joinedAt: "2026-07-13T00:00:00.000Z",
-        peerId: null,
         presenceState: "offline"
       }
     ]);
@@ -36,7 +34,6 @@ describe("RoomPresenceService", () => {
     ]);
     expect(redis.getString).not.toHaveBeenCalled();
     expect(presence.get("host_1")).toEqual({
-      peerId: "peer_host",
       presenceState: "online"
     });
     expect(presence.has("member_1")).toBe(false);
@@ -47,7 +44,6 @@ describe("RoomPresenceService", () => {
       [
         "host_1",
         {
-          peerId: "peer_host",
           presenceState: "online" as const,
           expiresAt: Date.now() + 60_000
         }
@@ -57,7 +53,11 @@ describe("RoomPresenceService", () => {
       isAvailable: jest.fn().mockReturnValue(true),
       getStrings: jest.fn().mockResolvedValue([null])
     };
-    const service = new RoomPresenceService(redis as never, new Map([["room_1", localPresence]]), 60);
+    const service = new RoomPresenceService(
+      redis as never,
+      new Map([["room_1", localPresence]]),
+      60
+    );
 
     const presence = await service.getPresenceSnapshot("room_1", [
       {
@@ -65,12 +65,11 @@ describe("RoomPresenceService", () => {
         nickname: "Host",
         role: "host",
         joinedAt: "2026-07-13T00:00:00.000Z",
-        peerId: null,
         presenceState: "offline"
       }
     ]);
 
-    expect(presence.get("host_1")).toEqual({ peerId: "peer_host", presenceState: "online" });
+    expect(presence.get("host_1")).toEqual({ presenceState: "online" });
   });
 
   it("returns local presence while Redis is unavailable", async () => {
@@ -78,7 +77,6 @@ describe("RoomPresenceService", () => {
       [
         "host_1",
         {
-          peerId: "peer_host",
           presenceState: "online" as const,
           expiresAt: Date.now() + 60_000
         }
@@ -88,7 +86,11 @@ describe("RoomPresenceService", () => {
       isAvailable: jest.fn().mockReturnValue(false),
       getStrings: jest.fn()
     };
-    const service = new RoomPresenceService(redis as never, new Map([["room_1", localPresence]]), 60);
+    const service = new RoomPresenceService(
+      redis as never,
+      new Map([["room_1", localPresence]]),
+      60
+    );
 
     const presence = await service.getPresenceSnapshot("room_1", [
       {
@@ -96,12 +98,11 @@ describe("RoomPresenceService", () => {
         nickname: "Host",
         role: "host",
         joinedAt: "2026-07-13T00:00:00.000Z",
-        peerId: null,
         presenceState: "offline"
       }
     ]);
 
-    expect(presence.get("host_1")).toEqual({ peerId: "peer_host", presenceState: "online" });
+    expect(presence.get("host_1")).toEqual({ presenceState: "online" });
     expect(redis.getStrings).not.toHaveBeenCalled();
   });
 });

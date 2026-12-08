@@ -18,7 +18,7 @@ import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import { useFavoriteAlbums } from "@/features/favorites/use-favorite-albums";
 import { CheckIcon } from "@/components/icons/DiscoverIcons";
-import { providerTrackKey } from "@/features/playlist/local-playlist";
+import { providerTrackKey } from "@/features/playlist/local-playlist-mappers";
 import { importTaskStore, useVisibleImportTasks } from "@/features/upload/import-task-store";
 
 type FavoriteTrack = ProviderTrackCandidate;

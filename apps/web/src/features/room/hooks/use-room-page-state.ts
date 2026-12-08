@@ -1,29 +1,17 @@
 ﻿"use client";
 
 import { useCallback, useReducer, type SetStateAction } from "react";
-import type {
-  IceConfigResponse,
-  Playlist,
-  RoomDirectoryItem
-} from "@soqaro/shared";
+import type { Playlist, RoomDirectoryItem } from "@soqaro/shared";
 
 export type RoomPageState = {
   activeDashboardTab: "library" | "search" | "local" | "members";
-  isDiagnosticsPanelOpen: boolean;
-  isPageVisible: boolean;
   availableRooms: RoomDirectoryItem[];
   playlists: Playlist[];
-  connectedPeers: string[];
-  mediaConnectedPeers: string[];
   suppressRoomRecovery: boolean;
   isRecoveringRoom: boolean;
   isNavigatingRoomExit: boolean;
-  iceConfig: IceConfigResponse | null;
-  iceConfigResolved: boolean;
   volume: number;
   playerResetEpoch: number;
-  audioUnlocked: boolean;
-  audioBlockedOverlay: boolean;
 };
 
 type RoomPageStateKey = keyof RoomPageState;
@@ -36,27 +24,16 @@ type RoomPageStateAction = {
   };
 }[RoomPageStateKey];
 
-export function createInitialRoomPageState(input: {
-  documentHidden: boolean;
-  audioUnlocked?: boolean;
-}): RoomPageState {
+export function createInitialRoomPageState(): RoomPageState {
   return {
     activeDashboardTab: "library",
-    isDiagnosticsPanelOpen: false,
-    isPageVisible: !input.documentHidden,
     availableRooms: [],
     playlists: [],
-    connectedPeers: [],
-    mediaConnectedPeers: [],
     suppressRoomRecovery: false,
     isRecoveringRoom: false,
     isNavigatingRoomExit: false,
-    iceConfig: null,
-    iceConfigResolved: false,
     volume: 0.72,
-    playerResetEpoch: 0,
-    audioUnlocked: input.audioUnlocked ?? false,
-    audioBlockedOverlay: false
+    playerResetEpoch: 0
   };
 }
 
@@ -81,15 +58,11 @@ export function roomPageStateReducer(
       };
 }
 
-export function useRoomPageState(input: { audioUnlocked?: boolean } = {}) {
+export function useRoomPageState() {
   const [state, dispatch] = useReducer(
     roomPageStateReducer,
     undefined,
-    () =>
-      createInitialRoomPageState({
-        documentHidden: typeof document !== "undefined" && document.hidden,
-        audioUnlocked: input.audioUnlocked
-      })
+    createInitialRoomPageState
   );
 
   const setAvailableRooms = useCallback(
@@ -99,15 +72,6 @@ export function useRoomPageState(input: { audioUnlocked?: boolean } = {}) {
   );
   const setPlaylists = useCallback(
     (value: SetStateAction<Playlist[]>) => dispatch({ type: "set", key: "playlists", value }),
-    []
-  );
-  const setConnectedPeers = useCallback(
-    (value: SetStateAction<string[]>) => dispatch({ type: "set", key: "connectedPeers", value }),
-    []
-  );
-  const setMediaConnectedPeers = useCallback(
-    (value: SetStateAction<string[]>) =>
-      dispatch({ type: "set", key: "mediaConnectedPeers", value }),
     []
   );
   const setSuppressRoomRecovery = useCallback(
@@ -125,28 +89,9 @@ export function useRoomPageState(input: { audioUnlocked?: boolean } = {}) {
       dispatch({ type: "set", key: "isNavigatingRoomExit", value }),
     []
   );
-  const setIceConfig = useCallback(
-    (value: SetStateAction<IceConfigResponse | null>) =>
-      dispatch({ type: "set", key: "iceConfig", value }),
-    []
-  );
-  const setIceConfigResolved = useCallback(
-    (value: SetStateAction<boolean>) =>
-      dispatch({ type: "set", key: "iceConfigResolved", value }),
-    []
-  );
   const setActiveDashboardTab = useCallback(
     (value: SetStateAction<RoomPageState["activeDashboardTab"]>) =>
       dispatch({ type: "set", key: "activeDashboardTab", value }),
-    []
-  );
-  const setIsDiagnosticsPanelOpen = useCallback(
-    (value: SetStateAction<boolean>) =>
-      dispatch({ type: "set", key: "isDiagnosticsPanelOpen", value }),
-    []
-  );
-  const setIsPageVisible = useCallback(
-    (value: SetStateAction<boolean>) => dispatch({ type: "set", key: "isPageVisible", value }),
     []
   );
   const setVolume = useCallback(
@@ -157,33 +102,16 @@ export function useRoomPageState(input: { audioUnlocked?: boolean } = {}) {
     (value: SetStateAction<number>) => dispatch({ type: "set", key: "playerResetEpoch", value }),
     []
   );
-  const setAudioUnlocked = useCallback(
-    (value: SetStateAction<boolean>) => dispatch({ type: "set", key: "audioUnlocked", value }),
-    []
-  );
-  const setAudioBlockedOverlay = useCallback(
-    (value: SetStateAction<boolean>) =>
-      dispatch({ type: "set", key: "audioBlockedOverlay", value }),
-    []
-  );
 
   return {
     ...state,
     setAvailableRooms,
     setPlaylists,
-    setConnectedPeers,
-    setMediaConnectedPeers,
     setSuppressRoomRecovery,
     setIsRecoveringRoom,
     setIsNavigatingRoomExit,
-    setIceConfig,
-    setIceConfigResolved,
     setActiveDashboardTab,
-    setIsDiagnosticsPanelOpen,
-    setIsPageVisible,
     setVolume,
-    setPlayerResetEpoch,
-    setAudioUnlocked,
-    setAudioBlockedOverlay
+    setPlayerResetEpoch
   };
 }

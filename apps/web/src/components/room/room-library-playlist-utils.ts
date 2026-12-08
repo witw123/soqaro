@@ -6,13 +6,6 @@ import type {
   QqMusicTrackCandidate,
   TrackMeta
 } from "@soqaro/shared";
-import type { CachedLibraryTrack } from "@/features/library/audio-utils";
-import { toCachedLibraryTrack } from "@/features/library/cache-library-files";
-import type {
-  CachedLibraryTrackSummaryRecord,
-  LocalPlaylistTrackRecord
-} from "@/features/library/indexeddb";
-import { toCachedProviderTrack } from "@/features/playlist/local-playlist-mappers";
 
 export type RoomPlaylistSource =
   | { type: "playlist"; provider: "netease" | "qqmusic"; playlistId: string }
@@ -28,7 +21,6 @@ export type ResolvedPlaylistTrackEntry = {
   durationMs: number;
   artworkUrl: string | null;
   providerTrack: ProviderTrackCandidate | null;
-  cachedTrack: CachedLibraryTrack | null;
 };
 
 /** Resolve the remote playlist/album/video source encoded in a room playlist's tags. */
@@ -77,14 +69,6 @@ export function getRoomPlaylistSourceKey(source: RoomPlaylistSource | null): str
   if (source.type === "bilibili") return `bilibili:${source.bvid}`;
   if (source.type === "album") return `album:${source.provider}:${source.albumId}`;
   return `playlist:${source.provider}:${source.playlistId}`;
-}
-
-/** Extract the file hash from a `local:<fileHash>` playlist track entry. */
-export function extractLocalFileHash(rawId: string): string | null {
-  const trimmed = rawId.trim();
-  if (!trimmed.startsWith("local:")) return null;
-  const hash = trimmed.slice("local:".length).trim();
-  return hash.length > 0 ? hash : null;
 }
 
 /** Parse a `provider:...`, `<provider>:<trackId>`, or bare `BV...` entry into a stub candidate. */
@@ -177,10 +161,6 @@ export function buildRoomTrackKeySet(tracks: readonly TrackMeta[]): Set<string> 
   return new Set(
     tracks.flatMap((track) => {
       const keys = [track.id];
-      if (track.fileHash) {
-        keys.push(track.fileHash);
-        keys.push(`local:${track.fileHash}`);
-      }
       if (track.sourceRef) {
         keys.push(`${track.sourceRef.provider}:${track.sourceRef.trackId}`);
         keys.push(`provider:${track.sourceRef.provider}:${track.sourceRef.trackId}`);
@@ -198,111 +178,19 @@ export function isTrackInRoom(roomTrackKeySet: ReadonlySet<string>, candidateKey
   if (candidateKey.startsWith("provider:")) {
     const withoutPrefix = candidateKey.slice("provider:".length);
     if (withoutPrefix && roomTrackKeySet.has(withoutPrefix)) return true;
-  } else if (candidateKey.startsWith("local:")) {
-    const fileHash = candidateKey.slice("local:".length);
-    if (fileHash && roomTrackKeySet.has(fileHash)) return true;
-  } else {
-    if (roomTrackKeySet.has(`provider:${candidateKey}`)) return true;
-    if (roomTrackKeySet.has(`local:${candidateKey}`)) return true;
+  } else if (roomTrackKeySet.has(`provider:${candidateKey}`)) {
+    return true;
   }
 
   return false;
 }
 
-/** Resolve fallback playlist entries from local IndexedDB records, cached track summaries, and raw IDs. */
+/** Resolve fallback playlist entries from raw provider track IDs. */
 export function buildFallbackPlaylistTracks(
-  trackIds: readonly string[],
-  localTracks: readonly LocalPlaylistTrackRecord[],
-  cachedSummaries: readonly CachedLibraryTrackSummaryRecord[]
+  trackIds: readonly string[]
 ): ResolvedPlaylistTrackEntry[] {
-  const localMap = new Map<string, LocalPlaylistTrackRecord>();
-  for (const record of localTracks) {
-    localMap.set(record.id, record);
-    if (record.providerTrackId) {
-      localMap.set(`${record.provider}:${record.providerTrackId}`, record);
-      localMap.set(`provider:${record.provider}:${record.providerTrackId}`, record);
-      localMap.set(record.providerTrackId, record);
-    }
-    if (record.fileHash) {
-      localMap.set(record.fileHash, record);
-      localMap.set(`local:${record.fileHash}`, record);
-    }
-  }
-
-  const cachedMap = new Map<string, CachedLibraryTrackSummaryRecord>();
-  for (const summary of cachedSummaries) {
-    cachedMap.set(summary.fileHash, summary);
-    cachedMap.set(`local:${summary.fileHash}`, summary);
-    if (summary.provider && summary.providerTrackId) {
-      cachedMap.set(`${summary.provider}:${summary.providerTrackId}`, summary);
-      cachedMap.set(`provider:${summary.provider}:${summary.providerTrackId}`, summary);
-    }
-  }
-
   return trackIds.map((rawId, index) => {
     const trimmed = rawId.trim();
-    const withoutProviderPrefix = trimmed.startsWith("provider:")
-      ? trimmed.slice("provider:".length)
-      : trimmed;
-    const localHash = extractLocalFileHash(trimmed);
-
-    const localMatch =
-      localMap.get(trimmed) ??
-      localMap.get(withoutProviderPrefix) ??
-      (localHash ? localMap.get(localHash) : undefined);
-
-    const cachedSummary =
-      (localHash ? cachedMap.get(localHash) : undefined) ??
-      (localMatch?.fileHash ? cachedMap.get(localMatch.fileHash) : undefined) ??
-      cachedMap.get(trimmed) ??
-      cachedMap.get(withoutProviderPrefix);
-
-    const cachedTrack = cachedSummary ? toCachedLibraryTrack(cachedSummary) : null;
-
-    if (localMatch) {
-      const providerCandidate = toCachedProviderTrack(localMatch);
-      if (providerCandidate) {
-        return {
-          key: `${providerCandidate.provider}:${providerCandidate.providerTrackId}`,
-          rawId,
-          title: providerCandidate.title,
-          artist: providerCandidate.artist,
-          album: providerCandidate.album ?? null,
-          durationMs: providerCandidate.durationMs,
-          artworkUrl: providerCandidate.artworkUrl ?? null,
-          providerTrack: providerCandidate,
-          cachedTrack
-        };
-      }
-      if (cachedTrack) {
-        return {
-          key: `local:${cachedTrack.fileHash}`,
-          rawId,
-          title: localMatch.title || cachedTrack.title,
-          artist: localMatch.artist || cachedTrack.artist,
-          album: localMatch.album ?? cachedTrack.album ?? null,
-          durationMs: localMatch.durationMs || cachedTrack.durationMs,
-          artworkUrl: localMatch.artworkUrl ?? cachedTrack.artworkUrl ?? null,
-          providerTrack: null,
-          cachedTrack
-        };
-      }
-    }
-
-    if (cachedTrack) {
-      return {
-        key: `local:${cachedTrack.fileHash}`,
-        rawId,
-        title: cachedTrack.title,
-        artist: cachedTrack.artist,
-        album: cachedTrack.album ?? null,
-        durationMs: cachedTrack.durationMs,
-        artworkUrl: cachedTrack.artworkUrl ?? null,
-        providerTrack: null,
-        cachedTrack
-      };
-    }
-
     const parsedCandidate = parsePlaylistProviderTrack(trimmed);
     if (parsedCandidate) {
       return {
@@ -313,8 +201,7 @@ export function buildFallbackPlaylistTracks(
         album: parsedCandidate.album ?? null,
         durationMs: parsedCandidate.durationMs,
         artworkUrl: parsedCandidate.artworkUrl ?? null,
-        providerTrack: parsedCandidate,
-        cachedTrack: null
+        providerTrack: parsedCandidate
       };
     }
 
@@ -326,8 +213,7 @@ export function buildFallbackPlaylistTracks(
       album: null,
       durationMs: 0,
       artworkUrl: null,
-      providerTrack: null,
-      cachedTrack: null
+      providerTrack: null
     };
   });
 }

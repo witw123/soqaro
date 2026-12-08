@@ -34,9 +34,6 @@ const RoomChatPanel = dynamic(() => import("./RoomChatOverlay").then((m) => m.Ro
 const RoomProviderTrackSearch = dynamic(() => import("./RoomProviderTrackSearch").then((m) => m.RoomProviderTrackSearch), {
   loading: RoomTabPanelPlaceholder
 });
-const LocalAudioImport = dynamic(() => import("./LocalAudioImport").then((m) => m.LocalAudioImport), {
-  loading: RoomTabPanelPlaceholder
-});
 const LocalStorageTabPanel = dynamic(() => import("./LocalStorageTabPanel").then((m) => m.LocalStorageTabPanel), {
   loading: RoomTabPanelPlaceholder
 });
@@ -60,7 +57,6 @@ export function RadioRoomView(props: RoomDashboardViewProps) {
         () => import("./MembersPanel"),
         () => import("./RoomChatOverlay"),
         () => import("./RoomProviderTrackSearch"),
-        () => import("./LocalAudioImport"),
         () => import("./LocalStorageTabPanel"),
         () => import("./LibraryTabPanel")
       ]),
@@ -387,20 +383,14 @@ function RadioLibraryList({
         canControlPlayback={props.canControlPlayback}
         canManageAllTracks={isHost}
         canManageLibrary={isHost}
-        hideLocalAudioImport
-        localFolderName={props.localStorageSummary.localFolderName}
-        localSavedFileHashes={props.localStorageSummary.localSavedFileHashes}
         onAddToQueue={props.onAddToQueue}
         onBatchAddToQueue={props.onBatchAddToQueue}
         onDeleteTrack={props.onDeleteTrack}
         onDeleteTracks={props.onDeleteTracks}
-        onFilesSelected={props.onFilesSelected}
         onPlayTrack={props.onPlayTrack}
         onReorderTracks={props.onReorderTracks}
-        onSaveTrackToLocal={props.onSaveTrackToLocal}
         tracks={props.roomSnapshot.tracks}
         members={props.roomSnapshot.room.members}
-        uploadedTracks={props.uploadedTracks}
         roomPlaylists={props.roomSnapshot.playlists}
         onDeletePlaylist={props.onDeletePlaylist}
         onLoadPlaylistIntoRoom={props.onLoadPlaylistIntoRoom}
@@ -410,7 +400,6 @@ function RadioLibraryList({
         onImportNeteaseTracks={props.onImportNeteaseTracks}
         onImportQqMusicTracks={props.onImportQqMusicTracks}
         onImportBilibiliTracks={props.onImportBilibiliTracks}
-        onImportCachedTrack={props.onImportCachedTrack}
         onRefreshRoom={props.onRefreshRoom}
         onSwitchToDesk={onSwitchToDesk}
       />
@@ -531,7 +520,6 @@ function RadioAutopilotSection({
 
 function HostBroadcastDesk(props: RoomDashboardViewProps) {
   const [message, setMessage] = useState<string | null>(null);
-  const [importTab, setImportTab] = useState<"local" | "playlists">("local");
 
   const handleImportTrack = async (candidate: ProviderCandidate) => {
     setMessage(null);
@@ -578,60 +566,24 @@ function HostBroadcastDesk(props: RoomDashboardViewProps) {
       </div>
 
       <section className="mt-3 pt-2" data-testid="radio-room-imports">
-        <h3 className="text-xs sm:text-sm font-bold text-foreground mb-1.5">导入电台曲目</h3>
-        <div aria-label="导入歌曲方式" className="grid grid-cols-2 rounded-lg border border-surface-border/50 p-0.5 bg-surface/40" role="tablist">
-          <button
-            aria-controls="radio-import-local"
-            aria-selected={importTab === "local"}
-            className={`min-h-7 sm:min-h-7.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all cursor-pointer ${
-              importTab === "local" ? "bg-surface-elevated text-foreground font-semibold shadow-2xs" : "text-foreground-muted hover:text-foreground hover:bg-surface-hover/30"
-            }`}
-            onClick={() => setImportTab("local")}
-            role="tab"
-            type="button"
-          >
-            本地音频
-          </button>
-          <button
-            aria-controls="radio-import-playlists"
-            aria-selected={importTab === "playlists"}
-            className={`min-h-7 sm:min-h-7.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all cursor-pointer ${
-              importTab === "playlists" ? "bg-surface-elevated text-foreground font-semibold shadow-2xs" : "text-foreground-muted hover:text-foreground hover:bg-surface-hover/30"
-            }`}
-            onClick={() => setImportTab("playlists")}
-            role="tab"
-            type="button"
-          >
-            我的歌单
-          </button>
-        </div>
-        <div className="mt-2">
-          {importTab === "local" ? (
-            <div id="radio-import-local" role="tabpanel">
-              <LocalAudioImport onFilesSelected={props.onFilesSelected} testId="radio-track-upload-input" />
-            </div>
-          ) : (
-            <div id="radio-import-playlists" role="tabpanel">
-              <LocalStorageTabPanel
-                activeSession={props.activeSession}
-                canManageLibrary
-                localStorageSummary={props.localStorageSummary}
-                onImportCachedTrack={props.onImportCachedTrack}
-                onImportNeteaseTrack={props.onImportNeteaseTrack}
-                onImportNeteaseTracks={props.onImportNeteaseTracks}
-                onImportQqMusicTrack={props.onImportQqMusicTrack}
-                onImportQqMusicTracks={props.onImportQqMusicTracks}
-                onImportBilibiliTrack={props.onImportBilibiliTrack}
-                onImportBilibiliTracks={props.onImportBilibiliTracks}
-                onLoadPlaylistIntoRoom={props.onLoadPlaylistIntoRoom}
-                playlists={props.playlists}
-                roomPlaylists={props.roomSnapshot.playlists}
-                currentRoomId={props.roomSnapshot.room.id}
-                tracks={props.roomSnapshot.tracks}
-                onRefreshRoom={props.onRefreshRoom}
-              />
-            </div>
-          )}
+        <h3 className="text-xs sm:text-sm font-bold text-foreground mb-1.5">从我的歌单添加</h3>
+        <div id="radio-import-playlists">
+          <LocalStorageTabPanel
+            activeSession={props.activeSession}
+            canManageLibrary
+            onImportNeteaseTrack={props.onImportNeteaseTrack}
+            onImportNeteaseTracks={props.onImportNeteaseTracks}
+            onImportQqMusicTrack={props.onImportQqMusicTrack}
+            onImportQqMusicTracks={props.onImportQqMusicTracks}
+            onImportBilibiliTrack={props.onImportBilibiliTrack}
+            onImportBilibiliTracks={props.onImportBilibiliTracks}
+            onLoadPlaylistIntoRoom={props.onLoadPlaylistIntoRoom}
+            playlists={props.playlists}
+            roomPlaylists={props.roomSnapshot.playlists}
+            currentRoomId={props.roomSnapshot.room.id}
+            tracks={props.roomSnapshot.tracks}
+            onRefreshRoom={props.onRefreshRoom}
+          />
         </div>
       </section>
       {message ? <p className="mt-2 text-xs text-foreground-muted" role="status">{message}</p> : null}

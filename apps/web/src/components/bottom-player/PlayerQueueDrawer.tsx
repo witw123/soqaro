@@ -7,7 +7,6 @@ import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { Button } from "@/components/ui/button";
 import { useBackHandler } from "@/lib/desktop/use-back-handler";
 import { getArtworkSourceUrl } from "./artwork-colors";
-import { TrackDistributionBadge } from "@/components/room/TrackDistributionBadge";
 import { findScrollableContainer, useDragAutoScroll } from "@/features/room/hooks/use-drag-auto-scroll";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
@@ -279,11 +278,11 @@ export function PlayerQueueDrawer({
 }
 
 export function PlayerQueueList({
-  roomId,
+  roomId: _roomId,
   queue,
   tracks,
-  members,
-  currentSessionId,
+  members: _members,
+  currentSessionId: _currentSessionId,
   currentQueueItemId,
   nextQueueItemId,
   canControlPlayback,
@@ -807,13 +806,6 @@ export function PlayerQueueList({
                     </div>
                     <div className="relative shrink-0">
                       <QueueArtwork artworkUrl={track?.artworkUrl ?? null} title={title} />
-                      <TrackDistributionBadge
-                        roomId={roomId}
-                        track={track}
-                        members={members}
-                        currentSessionId={currentSessionId}
-                        onPlay={canControlPlayback && !isCurrent ? () => void onPlayQueueItem(item.id) : undefined}
-                      />
                     </div>
                     <div className="min-w-0 flex-1 pr-2">
                        <strong className={`block truncate text-xs sm:text-sm ${isCurrent ? "text-accent font-bold" : "text-foreground font-semibold"}`}>

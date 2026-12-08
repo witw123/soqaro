@@ -9,15 +9,10 @@ import type {
 import { defaultRoomMemberPermissions, getRoomMemberPermissions } from "@soqaro/shared";
 import type { RoomRecord } from "./room.types";
 
-// The current browser topology is a peer mesh for control plus one media
-// sender per listener. Keep the product boundary aligned with the capacity we
-// can make stable without a server-side media relay.
 export const maxRoomMembers = 10;
 export const maxTracksPerRoom = 2_000;
 export const maxQueueItemsPerRoom = 2_000;
 export const maxTrackDurationMs = 3 * 60 * 60 * 1000;
-export const maxTrackSizeBytes = 1024 * 1024 * 1024;
-export const maxAssetUnits = 10_000;
 
 export function assertMember(record: RoomRecord, sessionId: string) {
   if (!record.room.members.some((member) => member.id === sessionId)) {
@@ -90,7 +85,6 @@ export function buildMember(session: UserProfile, role: RoomMember["role"]): Roo
     nickname: session.nickname,
     role,
     joinedAt: new Date().toISOString(),
-    peerId: null,
     presenceState: "offline",
     permissions: { ...defaultRoomMemberPermissions }
   };

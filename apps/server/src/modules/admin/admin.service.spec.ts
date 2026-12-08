@@ -143,7 +143,6 @@ describe("AdminService directories", () => {
           { sourceType: "bilibili" },
           { sourceType: "netease" },
           { sourceType: "qqmusic" },
-          { sourceType: "local_upload" },
           { sourceType: "alist" },
           {}
         ]
@@ -160,12 +159,11 @@ describe("AdminService directories", () => {
 
     const stats = await service.getTrackStats();
     expect(stats).toEqual({
-      totalTracks: 6,
+      totalTracks: 5,
       sourceDistribution: {
         bilibili: 1,
         netease: 1,
         qqmusic: 1,
-        local_upload: 1,
         alist: 1,
         other: 1
       }

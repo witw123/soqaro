@@ -15,12 +15,7 @@ import {
   type ProviderAlbumTrackActions
 } from "@/components/provider-search/ProviderAlbumDetailView";
 import { soqaroApi } from "@/lib/network/soqaro-api";
-import {
-  listRoomPlaylistTrackIndex,
-  providerTrackKey,
-  toCachedProviderTrack
-} from "@/features/playlist/local-playlist";
-import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist";
+import { providerTrackKey } from "@/features/playlist/local-playlist-mappers";
 import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
 import { useBackHandler } from "@/lib/desktop/use-back-handler";
 
@@ -74,7 +69,6 @@ export function PlaylistPanel({
   const [remoteTracks, setRemoteTracks] = useState<ProviderTrack[]>([]);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
-  const [cachedTracks, setCachedTracks] = useState<Map<string, LocalPlaylistTrackRecord>>(new Map());
   const [networkArtworkById, setNetworkArtworkById] = useState<Record<string, string[]>>({});
   const artworkRequestIdsRef = useRef(new Set<string>());
   const displayPlaylists = useMemo(() => {
@@ -101,32 +95,19 @@ export function PlaylistPanel({
     const providerKey = track.sourceRef
       ? providerTrackKey(track.sourceRef.provider, track.sourceRef.trackId)
       : null;
-    const cached = providerKey ? cachedTracks.get(providerKey) : cachedTracks.get(track.id);
-    const info = toPlaylistTrackInfo(track, roomProviderTrackKeys, cached);
+    const info = toPlaylistTrackInfo(track, roomProviderTrackKeys);
     roomTrackMap.set(track.id, info);
     if (providerKey) roomTrackMap.set(providerKey, info);
   }
-  const cachedTrackMap = new Map(
-    [...cachedTracks.values()]
-      .map((track) => {
-        const providerTrack = toCachedProviderTrack(track);
-        return providerTrack ? [providerTrackKey(providerTrack.provider, providerTrack.providerTrackId), toPlaylistTrackInfo(providerTrack, roomProviderTrackKeys, track)] as const : null;
-      })
-      .filter((entry): entry is readonly [string, PlaylistTrackInfo] => !!entry)
-  );
   const remoteTrackMap = new Map(
     remoteTracks.map((track) => [
       providerTrackKey(track.provider, track.providerTrackId),
-      toPlaylistTrackInfo(track, roomProviderTrackKeys, cachedTracks.get(providerTrackKey(track.provider, track.providerTrackId)))
+      toPlaylistTrackInfo(track, roomProviderTrackKeys)
     ])
   );
   const selectedPlaylistTracks = selectedPlaylist
-    ? selectedPlaylist.trackIds.map((trackId, index) =>
+    ? selectedPlaylist.trackIds.map((trackId) =>
         remoteTrackMap.get(trackId)
-        ?? (trackId.startsWith("local:") && remoteTracks[index]
-          ? toPlaylistTrackInfo(remoteTracks[index], roomProviderTrackKeys, cachedTracks.get(providerTrackKey(remoteTracks[index].provider, remoteTracks[index].providerTrackId)))
-          : undefined)
-        ?? cachedTrackMap.get(trackId)
         ?? roomTrackMap.get(trackId)
         ?? null
       )
@@ -134,23 +115,11 @@ export function PlaylistPanel({
 
   useEffect(() => {
     let cancelled = false;
-    void listRoomPlaylistTrackIndex()
-      .then((index) => {
-        if (!cancelled) setCachedTracks(index);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
     const artworkRequestIds = artworkRequestIdsRef.current;
     const candidateById = new Map(
       displayPlaylists.map((playlist) => [
         playlist.id,
-        getPlaylistArtworkCandidates(playlist, cachedTracks, tracks)
+        getPlaylistArtworkCandidates(playlist, tracks)
       ])
     );
 
@@ -210,7 +179,7 @@ export function PlaylistPanel({
         artworkRequestIds.delete(playlist.id);
       }
     };
-  }, [cachedTracks, displayPlaylists, tracks]);
+  }, [displayPlaylists, tracks]);
 
   useEffect(() => {
     let cancelled = false;
@@ -312,19 +281,6 @@ export function PlaylistPanel({
           allCandidates = detail.tracks;
         } catch {
           // Gracefully continue
-        }
-      }
-
-      // If allCandidates is empty but we have cached tracks, try to find them
-      if (allCandidates.length === 0 && playlist.trackIds.length > 0) {
-        for (const trackId of playlist.trackIds) {
-          const cached = cachedTracks.get(trackId);
-          if (cached) {
-            const providerTrack = toCachedProviderTrack(cached);
-            if (providerTrack) {
-              allCandidates.push(providerTrack);
-            }
-          }
         }
       }
 
@@ -891,7 +847,6 @@ function getNetworkPlaylistSource(playlist: Playlist): NetworkPlaylistSource | n
 
 function getPlaylistArtworkCandidates(
   playlist: Playlist,
-  cachedTracks: ReadonlyMap<string, LocalPlaylistTrackRecord>,
   roomTracks: readonly TrackMeta[]
 ) {
   const roomTrackMap = new Map<string, string | null>(
@@ -905,10 +860,7 @@ function getPlaylistArtworkCandidates(
 
   return uniqueArtworkUrls([
     playlist.coverUrl,
-    ...playlist.trackIds.flatMap((trackId) => [
-      cachedTracks.get(trackId)?.artworkUrl,
-      roomTrackMap.get(trackId)
-    ])
+    ...playlist.trackIds.map((trackId) => roomTrackMap.get(trackId))
   ]);
 }
 
@@ -927,8 +879,7 @@ function uniqueArtworkUrls(urls: readonly (string | null | undefined)[]) {
 
 function toPlaylistTrackInfo(
   track: TrackMeta | ProviderTrack,
-  roomProviderTrackKeys: Set<string>,
-  cached?: LocalPlaylistTrackRecord
+  roomProviderTrackKeys: Set<string>
 ): PlaylistTrackInfo {
   const isProviderTrack = "providerTrackId" in track;
   return {
@@ -937,7 +888,7 @@ function toPlaylistTrackInfo(
     artist: track.artist,
     album: track.album,
     durationMs: track.durationMs,
-    artworkUrl: track.artworkUrl ?? cached?.artworkUrl ?? null,
+    artworkUrl: track.artworkUrl ?? null,
     providerTrack: isProviderTrack ? track : null,
     isInRoom: isProviderTrack
       ? roomProviderTrackKeys.has(`${track.provider}:${track.providerTrackId}`)

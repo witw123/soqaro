@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { roomChatDeletedPayloadSchema } from "../room/models";
 import {
   roomChatInputPayloadSchema,
-  roomChatPayloadSchema,
-  roomTrackAssetUnavailablePayloadSchema
+  roomChatPayloadSchema
 } from "./events";
 
 describe("websocket event contracts", () => {
@@ -50,19 +49,5 @@ describe("websocket event contracts", () => {
         content: ""
       })
     ).toThrow();
-  });
-
-  it("parses a room.track.asset.unavailable payload", () => {
-    expect(
-      roomTrackAssetUnavailablePayloadSchema.parse({
-        roomId: "room_1",
-        trackId: "track_1",
-        reason: "source-missing"
-      })
-    ).toEqual({
-      roomId: "room_1",
-      trackId: "track_1",
-      reason: "source-missing"
-    });
   });
 });

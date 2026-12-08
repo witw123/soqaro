@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, type DragEvent } from "react";
-import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist";
-import { toCachedProviderTrack } from "@/features/playlist/local-playlist";
+import type { ProviderTrackCandidate } from "@soqaro/shared";
+import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { FavoriteTrackButton } from "@/components/ui/FavoriteTrackButton";
 import { MobileTrackActionsMenu, type MobileTrackAction } from "@/components/ui/MobileTrackActionsMenu";
@@ -10,6 +10,21 @@ import { getAnchoredDialogAnchor, type AnchoredDialogAnchor } from "@/components
 import { Button } from "@/components/ui/button";
 import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import { Artwork } from "./playlist-artwork";
+
+function toFavoriteCandidate(track: LocalPlaylistTrackRecord): ProviderTrackCandidate | null {
+  if (track.provider !== "netease" && track.provider !== "qqmusic") return null;
+  return {
+    provider: track.provider,
+    providerTrackId: track.providerTrackId,
+    access: "unknown",
+    quality: null,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    durationMs: track.durationMs,
+    artworkUrl: track.artworkUrl
+  };
+}
 
 export function LocalTrackRow({
   track,
@@ -19,7 +34,6 @@ export function LocalTrackRow({
   isQueueable,
   isQueued,
   onAddToQueue,
-  onDownload,
   onMove,
   onMoveOrder,
   onPlay,
@@ -27,8 +41,6 @@ export function LocalTrackRow({
   isFavorite = false,
   isTogglingFavorite = false,
   onToggleFavorite,
-  isDownloading = false,
-  isPreparingPlayback = false,
   draggable = false,
   isDragTarget = false,
   total,
@@ -44,7 +56,6 @@ export function LocalTrackRow({
   isQueueable: boolean;
   isQueued: boolean;
   onAddToQueue: () => void;
-  onDownload?: () => void;
   onMove?: (anchor: AnchoredDialogAnchor) => void;
   onMoveOrder?: (direction: -1 | 1) => void;
   total: number;
@@ -53,8 +64,6 @@ export function LocalTrackRow({
   isFavorite?: boolean;
   isTogglingFavorite?: boolean;
   onToggleFavorite?: () => void;
-  isDownloading?: boolean;
-  isPreparingPlayback?: boolean;
   draggable?: boolean;
   isDragTarget?: boolean;
   onDragStart?: () => void;
@@ -63,34 +72,22 @@ export function LocalTrackRow({
   onDragEnd?: () => void;
 }) {
   const [menuAnchor, setMenuAnchor] = useState<AnchoredDialogAnchor | null>(null);
-  const canFavorite =
-    !!onToggleFavorite &&
-    (track.provider === "netease" || track.provider === "qqmusic") &&
-    !!track.providerTrackId;
+  const favoriteCandidate = toFavoriteCandidate(track);
+  const canFavorite = Boolean(onToggleFavorite && favoriteCandidate);
+
   const menuItems: MobileTrackAction[] = [
     {
       id: "play",
-      label: isPreparingPlayback ? "准备播放中" : isPlayable ? "播放" : "需要下载后播放",
+      label: isPlayable ? "播放" : "暂不可播放",
       icon: "play",
-      disabled: isPreparingPlayback || !isPlayable,
+      disabled: !isPlayable,
       onSelect: onPlay
     },
-    ...(onDownload
-      ? [
-          {
-            id: "download",
-            label: track.availableOffline ? "已下载" : isDownloading ? "下载中" : "下载到本地",
-            icon: "download" as const,
-            disabled: track.availableOffline || isDownloading || isPreparingPlayback,
-            onSelect: onDownload
-          }
-        ]
-      : []),
     {
       id: "queue",
-      label: isQueued ? "已在队列中" : isQueueable ? "加入队列" : "需要下载后加入队列",
+      label: isQueued ? "已在队列中" : "加入队列",
       icon: "queue",
-      disabled: isQueued || !isQueueable || isPreparingPlayback,
+      disabled: isQueued || !isQueueable,
       onSelect: onAddToQueue
     },
     ...(canFavorite
@@ -128,7 +125,7 @@ export function LocalTrackRow({
             id: "move",
             label: "移动到其他歌单",
             icon: "move" as const,
-            disabled: !track.providerTrackId && track.provider !== "local_upload",
+            disabled: !track.providerTrackId,
             onSelect: () => {
               if (menuAnchor) onMove(menuAnchor);
             }
@@ -136,7 +133,15 @@ export function LocalTrackRow({
         ]
       : []),
     ...(onRemove
-      ? [{ id: "remove", label: "从歌单移除", icon: "trash" as const, destructive: true, onSelect: onRemove }]
+      ? [
+          {
+            id: "remove",
+            label: "从歌单移除",
+            icon: "trash" as const,
+            destructive: true,
+            onSelect: onRemove
+          }
+        ]
       : [])
   ];
 
@@ -165,12 +170,12 @@ export function LocalTrackRow({
         onDrop();
       }}
       onClick={() => {
-        if (!isPlayable || isPreparingPlayback || isDownloading) return;
+        if (!isPlayable) return;
         onPlay();
       }}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
-        if (!isPlayable || isPreparingPlayback || isDownloading) return;
+        if (!isPlayable) return;
         event.preventDefault();
         onPlay();
       }}
@@ -212,55 +217,13 @@ export function LocalTrackRow({
       </div>
       <div className="flex items-center gap-1 shrink-0" onClick={(event) => event.stopPropagation()}>
         <div className="hidden items-center gap-1 sm:flex">
-          {onDownload ? (
-            <Button
-              aria-label={track.availableOffline ? `《${track.title}》已下载` : `下载《${track.title}》`}
-              className="h-8 w-8 rounded-lg text-foreground-muted hover:text-foreground hover:bg-surface-hover/60"
-              disabled={track.availableOffline || isDownloading || isPreparingPlayback}
-              onClick={onDownload}
-              size="icon"
-              title={track.availableOffline ? "已下载" : isDownloading ? "下载中" : "下载到本地"}
-              type="button"
-              variant="ghost"
-            >
-              {isDownloading ? (
-                <svg
-                  aria-hidden="true"
-                  className="animate-spin"
-                  fill="none"
-                  height="14"
-                  stroke="currentColor"
-                  strokeLinecap="round"
-                  strokeWidth="1.8"
-                  viewBox="0 0 24 24"
-                  width="14"
-                >
-                  <path d="M12 3a9 9 0 1 0 9 9" />
-                </svg>
-              ) : (
-                <svg
-                  aria-hidden="true"
-                  fill="none"
-                  height="14"
-                  stroke="currentColor"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="1.8"
-                  viewBox="0 0 24 24"
-                  width="14"
-                >
-                  <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" />
-                </svg>
-              )}
-            </Button>
-          ) : null}
           <Button
             aria-label={isQueued ? `《${track.title}》已在队列中` : `将《${track.title}》加入队列`}
             className="h-8 w-8 rounded-lg text-foreground-muted hover:text-foreground hover:bg-surface-hover/60"
-            disabled={isQueued || !isQueueable || isPreparingPlayback}
+            disabled={isQueued || !isQueueable}
             onClick={onAddToQueue}
             size="icon"
-            title={isQueued ? "已在队列中" : isQueueable ? "加入队列" : "需要下载后加入队列"}
+            title={isQueued ? "已在队列中" : "加入队列"}
             type="button"
             variant="ghost"
           >
@@ -282,7 +245,7 @@ export function LocalTrackRow({
             <Button
               aria-label={`移动《${track.title}》到其他歌单`}
               className="h-8 w-8 rounded-lg text-foreground-muted hover:text-foreground hover:bg-surface-hover/60"
-              disabled={!track.providerTrackId && track.provider !== "local_upload"}
+              disabled={!track.providerTrackId}
               onClick={(event) => onMove(getAnchoredDialogAnchor(event.currentTarget))}
               size="icon"
               title="移动到其他歌单"
@@ -304,13 +267,13 @@ export function LocalTrackRow({
               </svg>
             </Button>
           ) : null}
-          {canFavorite ? (
+          {canFavorite && favoriteCandidate ? (
             <FavoriteTrackButton
               isFavorite={isFavorite}
               onToggle={onToggleFavorite!}
               pending={isTogglingFavorite}
               size="compact"
-              track={toCachedProviderTrack(track)}
+              track={favoriteCandidate}
             />
           ) : null}
           {onRemove ? (
@@ -339,48 +302,6 @@ export function LocalTrackRow({
             </Button>
           ) : null}
         </div>
-        {onDownload ? (
-          <Button
-            aria-label={track.availableOffline ? `《${track.title}》已下载` : `下载《${track.title}》`}
-            className="h-8 w-8 rounded-lg text-foreground-muted hover:text-foreground sm:hidden"
-            disabled={track.availableOffline || isDownloading || isPreparingPlayback}
-            onClick={onDownload}
-            size="icon"
-            title={track.availableOffline ? "已下载" : isDownloading ? "下载中" : "下载到本地"}
-            type="button"
-            variant="ghost"
-          >
-            {isDownloading ? (
-              <svg
-                aria-hidden="true"
-                className="animate-spin"
-                fill="none"
-                height="14"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="14"
-              >
-                <path d="M12 3a9 9 0 1 0 9 9" />
-              </svg>
-            ) : (
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="14"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="14"
-              >
-                <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" />
-              </svg>
-            )}
-          </Button>
-        ) : null}
         <Button
           aria-label={`打开《${track.title}》的操作菜单`}
           className="h-8 w-8 sm:hidden text-foreground-muted hover:text-foreground"

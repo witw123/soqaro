@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { usePeerDiagnostics } from "@/features/p2p";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { RoomAppShell } from "@/components/room/RoomAppShell";
 import { useRouter } from "next/navigation";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
@@ -11,18 +10,17 @@ import { initialRoomStateStore, roomStateReducer } from "@/features/room/room-st
 import { useRoomPageDerived } from "@/features/room/hooks/use-room-page-derived";
 import { useRoomPlaybackEffects } from "@/components/room/hooks/use-room-playback-effects";
 import { useRoomPlaybackActions } from "@/features/room/hooks/use-room-playback-actions";
-import { isSegmentedAudioOutputReady } from "@/features/room/hooks/use-room-playback-actions";
 import { useRoomPageRoomActions } from "@/features/room/hooks/use-room-page-room-actions";
 import { useRoomPageState } from "@/features/room/hooks/use-room-page-state";
 import { useRoomWorkspaceViewModel } from "@/components/room/hooks/use-room-workspace-view-model";
 import { useRoomClipboardActions } from "@/components/room/hooks/use-room-clipboard-actions";
 import { useRoomAppEntries } from "@/components/room/hooks/use-room-app-entries";
 import { useRoomAppRefs } from "@/components/room/hooks/use-room-app-refs";
-import { useRoomSegmentedPlaybackRuntime } from "@/features/room/hooks/use-room-segmented-playback-runtime";
-import { useRoomTrackAssetAutoPreparation } from "@/features/room/playback/room-track-asset-preparation";
+import { useRoomDirectPlayback } from "@/features/room/hooks/use-room-direct-playback";
+import { useRoomProviderAuthGuard } from "@/features/room/hooks/use-room-provider-auth-guard";
 import { getCurrentRoomMemberPermissions, isRoomHost } from "@/features/room/room-permissions";
+import { useAppSettings } from "@/features/settings/settings-store";
 import type { Route } from "next";
-import type { RoomPlaybackReadinessInputPayload } from "@soqaro/shared";
 import {
   awayRoomChangeEvent,
   clearAwayRoomId,
@@ -35,7 +33,6 @@ import { peekRoomSnapshotHandoff } from "@/lib/domain/room-snapshot-handoff";
 import { runRoomViewTransition } from "@/components/room-home/room-view-transition";
 
 const lastRoomStorageKey = "soqaro-last-room";
-const peerStorageKey = "soqaro-peer-id";
 
 type SoqaroAppProps = {
   workspaceOnly?: boolean;
@@ -71,13 +68,9 @@ export function SoqaroApp({
       ? peekRoomSnapshotHandoff(initialRoomId)
       : null;
   const roomSnapshot = handoffSnapshot ?? roomState.snapshot;
-  const [peerId, setPeerId] = useState("");
   const [awayRoomId, setAwayRoomId] = useState<string | null>(null);
   const pendingRoomResumeRef = useRef<string | null>(null);
-  const localAudibleRef = useRef<boolean | null>(null);
-  const pageState = useRoomPageState({
-    audioUnlocked: isSegmentedAudioOutputReady()
-  });
+  const pageState = useRoomPageState();
 
   useEffect(() => {
     if (!initialRoomId) {
@@ -144,12 +137,14 @@ export function SoqaroApp({
   });
 
   useEffect(() => {
-    if (!shouldCommitAwayRoomResume({
-      backgroundOnly,
-      initialRoomId,
-      pendingRoomId: pendingRoomResumeRef.current,
-      storedResumeRoomId: readAwayRoomResumeId()
-    })) {
+    if (
+      !shouldCommitAwayRoomResume({
+        backgroundOnly,
+        initialRoomId,
+        pendingRoomId: pendingRoomResumeRef.current,
+        storedResumeRoomId: readAwayRoomResumeId()
+      })
+    ) {
       return;
     }
 
@@ -172,78 +167,12 @@ export function SoqaroApp({
   const canDeleteRoom = isRoomHost(roomSnapshot, activeSession?.userId);
   const canReorderQueue = currentRoomPermissions?.queue === true;
   const pageDerived = useRoomPageDerived({
-    activeSessionId: activeSession?.userId,
-    peerId,
     roomSnapshot
   });
   const appRefs = useRoomAppRefs({
     roomPlayback: pageDerived.roomPlayback
   });
-  const publishPlaybackReadiness = useCallback((payload: RoomPlaybackReadinessInputPayload) => {
-    appRefs.socketRef.current?.emit("room.playback.readiness", payload);
-  }, [appRefs.socketRef]);
 
-  const { peerDiagnostics, peerRecentEvents, recordPeerDiagnostic, resetPeerDiagnostics } =
-    usePeerDiagnostics({
-      // Keep normal room rendering on the low-frequency diagnostics path.
-      // Every stats sample updates the diagnostics object; flushing those
-      // updates at 200ms while the room is open makes the whole workspace
-      // re-render continuously and eventually starves button interaction.
-      // The members/diagnostics surfaces opt into the faster view when open.
-      highFrequencyEnabled:
-        pageState.activeDashboardTab === "members" ||
-        pageState.isDiagnosticsPanelOpen,
-      highFrequencyFlushDelayMs: 200
-    });
-
-  const lastTelemetrySentAtRef = useRef(0);
-  const lastTelemetryHealthKeyRef = useRef("");
-  const telemetryDiagnosticsRef = useRef(peerDiagnostics);
-  telemetryDiagnosticsRef.current = peerDiagnostics;
-  useEffect(() => {
-    const currentRoomId = roomSnapshot?.room.id;
-    const currentUserId = activeSession?.userId;
-    if (!currentRoomId || !currentUserId || !peerId || process.env.NEXT_PUBLIC_CLIENT_TELEMETRY_ENABLED === "false") return;
-    const sendTelemetry = () => {
-      const socket = appRefs.socketRef.current;
-      if (!socket?.connected) return;
-      const now = Date.now();
-      if (now - lastTelemetrySentAtRef.current < 5_000) return;
-      const peers = telemetryDiagnosticsRef.current.slice(0, 32).map((peer) => ({
-        peerId: peer.peerId,
-        updatedAt: peer.updatedAt,
-        dataConnectionState: peer.dataConnectionState,
-        mediaConnectionState: peer.mediaConnectionState,
-        mediaIceState: peer.mediaIceState,
-        dataIceState: peer.dataIceState,
-        mediaCandidateType: peer.mediaCandidateType,
-        mediaProtocol: peer.mediaProtocol,
-        rttMs: peer.currentRoundTripTimeMs,
-        sendBitrateKbps: peer.reportedSendRateKbps ?? peer.mediaSendBitrateKbps,
-        receiveBitrateKbps: peer.reportedReceiveRateKbps ?? peer.mediaReceiveBitrateKbps,
-        packetLossRate: peer.packetLossRate ?? null,
-        jitterMs: peer.receiverJitterTargetMs ?? null,
-        mediaTrackState: peer.remoteTrackStatus?.trackReadyState === "live" ? "live" as const : peer.remoteTrackStatus?.trackReadyState === "ended" ? "ended" as const : "none" as const,
-        bufferedAheadMs: peer.segmentedPlaybackStatus?.bufferedAheadMs ?? null,
-        scheduledAheadMs: peer.segmentedPlaybackStatus?.scheduledAheadMs ?? null,
-        underrunCount: peer.segmentedPlaybackStatus?.underrunCount ?? null,
-        playbackBitrateKbps: peer.targetAudioBitrateKbps ?? null,
-        sourcePeerId: peer.segmentedPlaybackStatus?.sourcePeerId ?? null,
-        playbackState: peer.segmentedPlaybackStatus?.listenerPlaybackState ?? null,
-        audible: peer.reportedAudible ?? null,
-        errorCode: peer.transportHealth === "failed" ? "media_failed" : null
-      }));
-      const payload = { protocolVersion: 1 as const, roomId: currentRoomId, sessionId: currentUserId, peerId, reportedAt: new Date().toISOString(), peers };
-      try { socket.emit("diagnostics.report", payload); lastTelemetrySentAtRef.current = now; } catch { /* telemetry is best effort */ }
-    };
-    const intervalMs = document.visibilityState === "hidden" ? 30_000 : 15_000;
-    const interval = window.setInterval(sendTelemetry, intervalMs);
-    const healthKey = telemetryDiagnosticsRef.current.map((peer) => `${peer.peerId}:${peer.transportHealth}:${peer.mediaConnectionState}`).join("|");
-    if (healthKey !== lastTelemetryHealthKeyRef.current) { lastTelemetryHealthKeyRef.current = healthKey; sendTelemetry(); }
-    const onVisibility = () => { if (document.visibilityState === "visible") sendTelemetry(); };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => { window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisibility); };
-  }, [activeSession?.userId, appRefs.socketRef, peerId, roomSnapshot?.room.id]);
   const uploads = useTrackUploads({
     activeSession,
     roomSnapshot,
@@ -260,21 +189,16 @@ export function SoqaroApp({
     audioRef: appRefs.audioRef,
     clearIdentity,
     currentPlaybackPositionRef: appRefs.currentPlaybackPositionRef,
-    deleteRoomTrackArtifacts: uploads.deleteRoomTrackArtifacts,
     dispatchRoomStateEvent,
-    peerId,
-    peerStorageKey,
-    resetPeerDiagnostics,
     roomSnapshot,
     setAvailableRooms: pageState.setAvailableRooms,
     setIsNavigatingRoomExit: pageState.setIsNavigatingRoomExit,
-    setMediaConnectedPeers: pageState.setMediaConnectedPeers,
-    setPeerId,
     setPlayerResetEpoch: pageState.setPlayerResetEpoch,
     setPlaylists: pageState.setPlaylists,
     setStatusMessage,
-    setSuppressRoomRecovery: pageState.setSuppressRoomRecovery,
+    setSuppressRoomRecovery: pageState.setSuppressRoomRecovery
   });
+
   const roomRuntime = useRoomRuntime({
     workspaceOnly,
     initialRoomId,
@@ -283,7 +207,6 @@ export function SoqaroApp({
     workspaceEntryHref: appEntries.workspaceEntryHref,
     router,
     lastRoomStorageKey,
-    peerStorageKey,
     activeSession,
     hasStoredSession,
     activeSessionRef: appRefs.activeSessionRef,
@@ -291,73 +214,48 @@ export function SoqaroApp({
     roomSnapshot,
     dispatchRoomStateEvent,
     currentRoomRef: appRefs.currentRoomRef,
-    peerId,
-    setPeerId,
-    setConnectedPeers: pageState.setConnectedPeers,
-    setMediaConnectedPeers: pageState.setMediaConnectedPeers,
     suppressRoomRecovery: pageState.suppressRoomRecovery,
     setSuppressRoomRecovery: pageState.setSuppressRoomRecovery,
     setIsRecoveringRoom: pageState.setIsRecoveringRoom,
     isNavigatingRoomExit: pageState.isNavigatingRoomExit,
     setIsNavigatingRoomExit: pageState.setIsNavigatingRoomExit,
-    iceConfig: pageState.iceConfig,
-    setIceConfig: pageState.setIceConfig,
-    iceConfigResolved: pageState.iceConfigResolved,
-    setIceConfigResolved: pageState.setIceConfigResolved,
-    isPageVisible: pageState.isPageVisible,
-    setIsPageVisible: pageState.setIsPageVisible,
-    recordPeerDiagnostic,
-    deleteRoomTrackArtifacts: uploads.deleteRoomTrackArtifacts,
     socketRef: appRefs.socketRef,
-    localAudibleRef,
     resetPlayerSurface: roomActions.resetPlayerSurface,
     setStatusMessage,
     statusMessage,
     refreshPlaylists: roomActions.refreshPlaylists
   });
-  const segmentedPlayback = useRoomSegmentedPlaybackRuntime({
-    roomSnapshot, currentTrack: pageDerived.currentTrack, peerId,
-    isCurrentSource: pageDerived.isCurrentSourceOwner,
+
+  const preferredAudioQuality = useAppSettings((s) => s.playback.preferredAudioQuality);
+  const directPlayback = useRoomDirectPlayback({
     audioRef: appRefs.audioRef,
-    volume: pageState.volume, audioUnlocked: pageState.audioUnlocked,
-    setAudioUnlocked: pageState.setAudioUnlocked,
-    setLocalAudioStream: roomRuntime.setLocalAudioStream,
-    setMediaPlaybackEnabled: roomRuntime.setMediaPlaybackEnabled,
-    getPeerMediaState: roomRuntime.getPeerMediaState,
-    restartMediaPeer: roomRuntime.restartMediaPeer,
-    subscribeRemoteAudioTrack: roomRuntime.subscribeRemoteAudioTrack,
-    onPlaybackEnded: roomActions.nextTrack,
-    setStatusMessage,
-    recordPeerDiagnostic,
-    audibleRef: localAudibleRef,
-    publishPlaybackReadiness,
-    activeSessionId: activeSession?.userId ?? null
-  });
-  useRoomTrackAssetAutoPreparation({
-    roomId: roomSnapshot?.room.id,
-    roomSnapshot,
+    active: Boolean(roomSnapshot),
+    playback: pageDerived.roomPlayback,
     currentTrack: pageDerived.currentTrack,
-    activeSessionId: activeSession?.userId ?? null
+    preferredQuality: preferredAudioQuality,
+    volume: pageState.volume,
+    canAdvanceTrack: canControlPlayback,
+    onTrackEnded: roomActions.handleEnded
   });
+
+  const providerAuthGuard = useRoomProviderAuthGuard({
+    activeSession,
+    roomSnapshot,
+    streamError: directPlayback.streamError,
+    onRetryPlayback: directPlayback.retryPlayback
+  });
+
   const playbackActions = useRoomPlaybackActions({
     currentPlaybackPositionRef: appRefs.currentPlaybackPositionRef,
-    audioRef: appRefs.audioRef,
     roomSnapshot,
-    currentPlaybackTrackId: pageDerived.currentPlaybackTrackId,
-    playbackStatus: pageDerived.playbackStatus,
-    isCurrentSourceOwner: pageDerived.isCurrentSourceOwner,
-    audioUnlocked: pageState.audioUnlocked,
-    handleTrackFilesSelected: uploads.handleFilesSelected,
     addToQueue: roomActions.addToQueue,
     playTrack: roomActions.playTrack,
     playQueueItem: roomActions.playQueueItem,
     prevTrack: roomActions.prevTrack,
     nextTrack: roomActions.nextTrack,
-    recordPeerDiagnostic,
-    setAudioBlockedOverlay: pageState.setAudioBlockedOverlay,
-    setAudioUnlocked: pageState.setAudioUnlocked,
-    setStatusMessage
+    unlockDirectAudio: directPlayback.unlockAudio
   });
+
   useRoomPlaybackEffects({
     dispatchRoomStateEvent,
     initialRoomId
@@ -369,16 +267,8 @@ export function SoqaroApp({
 
   const workspaceViewModel = useRoomWorkspaceViewModel({
     roomSnapshot,
-    connectedPeers: pageState.connectedPeers,
-    mediaConnectedPeers: pageState.mediaConnectedPeers,
-    activeDashboardTab: pageState.activeDashboardTab,
-    coarsePlayback: segmentedPlayback.coarsePlayback,
-    peerDiagnostics,
-    peerRecentEvents,
     canDeleteRoom,
     statusMessage,
-    iceConfig: pageState.iceConfig,
-    iceConfigResolved: pageState.iceConfigResolved,
     workspaceOnly,
     initialRoomId,
     activeSessionUserId: activeSession?.userId,
@@ -400,12 +290,12 @@ export function SoqaroApp({
       clipboardActions={clipboardActions}
       currentTrack={pageDerived.currentTrack}
       initialRoomId={initialRoomId}
-      isSourceOwner={pageDerived.isCurrentSourceOwner}
       pageState={pageState}
       playbackActions={playbackActions}
+      directPlayback={directPlayback}
+      providerAuthGuard={providerAuthGuard}
       roomActions={roomActions}
       roomSnapshot={roomSnapshot}
-      playbackBarrier={segmentedPlayback.playbackBarrier}
       socket={appRefs.socketRef.current}
       isRoomAway={isRoomAway}
       onAwayRoom={handleAwayRoom}

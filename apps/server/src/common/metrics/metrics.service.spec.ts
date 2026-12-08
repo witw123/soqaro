@@ -27,7 +27,6 @@ describe("MetricsService", () => {
     metrics.bindRealtimeSocket("socket_1", "room_1");
     metrics.incrementRealtimeFailure();
     metrics.incrementPlaybackConflict();
-    metrics.incrementIceFailure();
 
     expect(
       metrics.renderPrometheus({

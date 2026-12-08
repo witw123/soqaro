@@ -49,7 +49,7 @@ function toProviderType(p: string): "netease" | "qqmusic" | "bilibili" {
 export function recordLocalListeningProgress(input: {
   userId?: string | null;
   track: {
-    provider: "netease" | "qqmusic" | "bilibili" | "alist" | "local_upload";
+    provider: "netease" | "qqmusic" | "bilibili" | "alist";
     providerTrackId: string;
     title: string;
     artist: string;

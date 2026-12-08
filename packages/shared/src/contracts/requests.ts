@@ -1,11 +1,6 @@
 import { z } from "zod";
 import {
-  originalAssetManifestSchema,
-  playbackAssetManifestSchema
-} from "../assets/models";
-import {
   remoteTrackSourceRefSchema,
-  trackLoudnessSchema,
   trackSourceTypeSchema
 } from "../playlist/models";
 import { playbackModeSchema } from "../playback/models";
@@ -83,15 +78,17 @@ export const updateRoomMemberPermissionsRequestSchema = z
   })
   .strict();
 
-export const createRoomSongRequestSchema = z.object({
-  provider: z.enum(["netease", "qqmusic", "bilibili", "local"]),
-  providerTrackId: trimmedString(240),
-  title: trimmedString(240),
-  artist: trimmedString(240),
-  album: z.string().trim().max(240).nullable().optional(),
-  durationMs: z.number().int().nonnegative().max(3 * 60 * 60 * 1000),
-  artworkUrl: safeArtworkUrlSchema(4096).nullable().optional()
-}).strict();
+export const createRoomSongRequestSchema = z
+  .object({
+    provider: z.enum(["netease", "qqmusic", "bilibili"]),
+    providerTrackId: trimmedString(240),
+    title: trimmedString(240),
+    artist: trimmedString(240),
+    album: z.string().trim().max(240).nullable().optional(),
+    durationMs: z.number().int().nonnegative().max(3 * 60 * 60 * 1000),
+    artworkUrl: safeArtworkUrlSchema(4096).nullable().optional()
+  })
+  .strict();
 
 export const joinRoomRequestSchema = z
   .object({
@@ -112,47 +109,21 @@ export const registerTrackRequestSchema = z
     title: trimmedString(240),
     artist: trimmedString(240),
     album: z.string().trim().max(240).nullable(),
+    providerTags: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
     lyrics: z.string().trim().max(100_000).nullable().optional(),
     translatedLyrics: z.string().trim().max(100_000).nullable().optional(),
     romanizedLyrics: z.string().trim().max(100_000).nullable().optional(),
     durationMs: z.number().int().nonnegative().max(3 * 60 * 60 * 1000),
-    bitrate: z.number().int().positive().max(10_000_000).nullable(),
-    sizeBytes: z.number().int().nonnegative().max(1024 * 1024 * 1024).nullable().optional(),
-    codec: z.string().trim().max(80).nullable().optional(),
-    mimeType: z.string().trim().max(120).nullable().optional(),
-    fileHash: trimmedString(256),
+    bitrate: z.number().int().positive().max(10_000_000).nullable().optional(),
     artworkUrl: safeArtworkUrlSchema(4096).nullable(),
     ownerSessionId: stringId.optional(),
     ownerNickname: z.string().trim().max(80).optional(),
     sourceType: trackSourceTypeSchema,
-    sourceRef: remoteTrackSourceRefSchema.nullable().optional(),
-    loudness: trackLoudnessSchema.optional(),
-    originalAsset: originalAssetManifestSchema.optional(),
-    playbackAsset: playbackAssetManifestSchema.optional()
+    sourceRef: remoteTrackSourceRefSchema
   })
   .strict()
   .superRefine((track, context) => {
-    if (track.sourceType !== "local_upload" && !track.sourceRef) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["sourceRef"],
-        message: "Provider tracks require a source reference."
-      });
-    }
-
-    if (track.sourceType === "local_upload" && track.sourceRef !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["sourceRef"],
-        message: "Local uploads cannot include a provider source reference."
-      });
-    }
-
-    if (
-      track.sourceType !== "local_upload" &&
-      track.sourceRef &&
-      track.sourceRef.provider !== track.sourceType
-    ) {
+    if (track.sourceRef.provider !== track.sourceType) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["sourceRef", "provider"],
@@ -182,22 +153,6 @@ export const batchAddQueueItemsRequestSchema = z
 export const batchRemoveQueueItemsRequestSchema = z
   .object({
     queueItemIds: z.array(stringId).min(1).max(1000)
-  })
-  .strict();
-
-export const prepareTrackAssetRequestSchema = z
-  .object({
-    trackId: stringId,
-    fileHash: trimmedString(256),
-    originalAsset: originalAssetManifestSchema,
-    playbackAsset: playbackAssetManifestSchema
-  })
-  .strict();
-
-export const reportTrackAssetUnavailableRequestSchema = z
-  .object({
-    trackId: stringId,
-    reason: z.enum(["source-missing", "asset-corrupt", "permission-denied"])
   })
   .strict();
 
@@ -240,13 +195,11 @@ export const setNextQueueItemRequestSchema = z
 
 export const updatePlaybackRequestSchema = z
   .object({
-    action: z.enum(["play", "pause", "seek", "next", "prev", "gapless-next", "set-mode"]),
+    action: z.enum(["play", "pause", "seek", "next", "prev", "set-mode"]),
     trackId: stringId.optional(),
     queueItemId: stringId.optional(),
-    playbackAssetId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     positionMs: z.number().int().nonnegative().optional(),
     playbackMode: playbackModeSchema.optional(),
-    actorPeerId: stringId.optional(),
     expectedVersion: z.number().int().positive()
   })
   .strict()
@@ -306,8 +259,6 @@ export type RegisterTracksRequest = z.infer<typeof registerTracksRequestSchema>;
 export type BatchDeleteTracksRequest = z.infer<typeof batchDeleteTracksRequestSchema>;
 export type BatchAddQueueItemsRequest = z.infer<typeof batchAddQueueItemsRequestSchema>;
 export type BatchRemoveQueueItemsRequest = z.infer<typeof batchRemoveQueueItemsRequestSchema>;
-export type PrepareTrackAssetRequest = z.infer<typeof prepareTrackAssetRequestSchema>;
-export type ReportTrackAssetUnavailableRequest = z.infer<typeof reportTrackAssetUnavailableRequestSchema>;
 export type AddQueueItemRequest = z.infer<typeof addQueueItemRequestSchema>;
 export type UpdateRadioAutopilotRequest = z.infer<typeof updateRadioAutopilotRequestSchema>;
 export type InsertRadioAutopilotNextTrackRequest = z.infer<typeof insertRadioAutopilotNextTrackRequestSchema>;

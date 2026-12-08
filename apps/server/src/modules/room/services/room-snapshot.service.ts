@@ -14,16 +14,10 @@ export class RoomSnapshotService {
       record.room.id,
       record.room.members
     );
-    const activePresence = new Map(
-      [...presenceSnapshot.entries()]
-        .filter(([, presence]) => presence.presenceState === "online" && !!presence.peerId)
-        .map(([memberId, presence]) => [memberId, presence.peerId as string])
-    );
     const members = record.room.members.map((member) => {
       const presence = presenceSnapshot.get(member.id);
       return {
         ...member,
-        peerId: presence?.peerId ?? null,
         presenceState: presence?.presenceState ?? "offline"
       };
     });
@@ -31,7 +25,7 @@ export class RoomSnapshotService {
     return {
       room: {
         ...record.room,
-        playback: await this.roomPlaybackService.buildPlaybackForSnapshot(record, activePresence),
+        playback: this.roomPlaybackService.buildPlaybackForSnapshot(record),
         members
       },
       tracks: record.tracks,

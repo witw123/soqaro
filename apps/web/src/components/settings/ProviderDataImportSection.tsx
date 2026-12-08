@@ -3,11 +3,7 @@
 import { useState } from "react";
 import type { ProviderLibrarySnapshot } from "@soqaro/shared";
 import { Button } from "@/components/ui/button";
-import {
-  localPlaylistTrackId,
-  toProviderTrackRecord,
-  upsertLocalPlaylistTrack
-} from "@/features/playlist/local-playlist";
+import { localPlaylistTrackId } from "@/features/playlist/local-playlist-mappers";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import { useActiveSession } from "@/features/session/use-session-identity";
 import { useProviderAccount } from "@/features/providers/use-provider-account";
@@ -162,10 +158,6 @@ function ProviderImporter({ provider }: { provider: Provider }) {
                 tags: safeTags,
                 trackIds: detail.tracks.map(localPlaylistTrackId)
               });
-
-              for (const track of detail.tracks) {
-                await upsertLocalPlaylistTrack(toProviderTrackRecord(track)).catch(() => undefined);
-              }
 
               existingKeys.add(key);
               importedPlaylists += 1;

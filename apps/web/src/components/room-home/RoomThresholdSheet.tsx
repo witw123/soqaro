@@ -328,6 +328,20 @@ export function RoomThresholdSheet({
             </p>
           ) : null}
 
+          {room.directoryRequiredProviders && room.directoryRequiredProviders.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-[var(--slate-11)]">需登录音源</span>
+              {room.directoryRequiredProviders.map((provider) => (
+                <span
+                  key={provider}
+                  className="inline-flex items-center rounded-md border-[0.5px] border-[var(--slate-6)] bg-[var(--slate-3)] px-2 py-0.5 text-xs font-medium text-[var(--slate-12)]"
+                >
+                  {provider === "netease" ? "网易云音乐" : "QQ 音乐"}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--slate-11)]">
               <span>房主</span>

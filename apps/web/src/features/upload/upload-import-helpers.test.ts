@@ -15,7 +15,7 @@ describe("toProviderImportErrorMessage", () => {
 
     expect(
       toProviderImportErrorMessage(new SoqaroApiError("Internal server error.", errorCodes.internal))
-    ).toBe("服务器处理歌曲导入时出现异常，请稍后重试。");
+    ).toBe("服务器处理歌曲添加时出现异常，请稍后重试。");
 
     expect(toProviderImportErrorMessage(new Error("Internal server error."))).toBe(
       "服务器处理请求失败，请稍后重试。"

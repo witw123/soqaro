@@ -6,31 +6,22 @@ import {
 } from "./use-room-page-derived";
 
 const track = {
-  id: "track_cached",
-  title: "Cached",
-  artist: "Artist",
+  id: "track_1",
+  title: "晴天",
+  artist: "周杰伦",
   album: null,
   durationMs: 120_000,
   bitrate: null,
-  sizeBytes: 48_000_000,
-  codec: "flac",
-  mimeType: "audio/flac",
-  fileHash: "hash_cached",
   artworkUrl: null,
   ownerSessionId: "host",
   ownerNickname: "Host",
-  sourceType: "local_upload"
+  sourceType: "netease",
+  sourceRef: { provider: "netease", trackId: "186016" }
 } satisfies RoomSnapshot["tracks"][number];
 
 function createSnapshot(input: {
   track?: RoomSnapshot["tracks"][number];
-  sourcePeerId?: string | null;
-  sourceSessionId?: string | null;
-  memberPeerId?: string | null;
-  hostPeerId?: string | null;
-  hostPresenceState?: "online" | "reconnecting" | "offline";
-}) {
-  const sourceSessionId = input.sourceSessionId ?? "host";
+} = {}) {
   return {
     room: {
       id: "room_1",
@@ -41,13 +32,10 @@ function createSnapshot(input: {
       radioAutopilot: { enabled: false },
       playback: {
         status: "playing",
-        currentTrackId: "track_cached",
+        currentTrackId: "track_1",
         currentQueueItemId: "queue_1",
         positionMs: 12_000,
         startedAt: "2026-07-06T00:00:01.000Z",
-        sourceSessionId,
-        sourcePeerId: input.sourcePeerId !== undefined ? input.sourcePeerId : "peer_host",
-        sourceTrackId: "track_cached",
         queueVersion: 3,
         playbackRevision: 5,
         mediaEpoch: 7
@@ -55,22 +43,11 @@ function createSnapshot(input: {
       members: [
         {
           id: "host",
-          peerId: input.hostPeerId !== undefined ? input.hostPeerId : "peer_host",
           nickname: "Host",
           role: "host",
           joinedAt: "2026-07-06T00:00:00.000Z",
-          presenceState: input.hostPresenceState ?? "online"
-        },
-        ...(sourceSessionId === "member"
-          ? [{
-              id: "member",
-              peerId: input.memberPeerId ?? "peer_member",
-              nickname: "Member",
-              role: "member" as const,
-              joinedAt: "2026-07-06T00:00:00.000Z",
-              presenceState: "online" as const
-            }]
-          : [])
+          presenceState: "online"
+        }
       ],
       presenceRevision: 1,
       roomRevision: 1
@@ -79,7 +56,7 @@ function createSnapshot(input: {
     queue: [
       {
         id: "queue_1",
-        trackId: "track_cached",
+        trackId: "track_1",
         requestedBy: "Host",
         requestedById: "host",
         source: "manual",
@@ -95,108 +72,31 @@ function createSnapshot(input: {
 describe("room page derived state", () => {
   it("keeps currentTrack stable across equivalent snapshot track refreshes", () => {
     const refreshedTrack = { ...track };
-
-    expect(resolveStableCurrentTrack(track, "track_cached", [refreshedTrack])).toBe(track);
+    expect(resolveStableCurrentTrack(track, "track_1", [refreshedTrack])).toBe(track);
   });
 
-  it("refreshes the stable track when provider identity arrives later", () => {
-    const initialTrack = {
-      ...track,
-      sourceType: "netease" as const
-    };
+  it("refreshes the stable track when provider track identity changes", () => {
     const refreshedTrack = {
-      ...initialTrack,
+      ...track,
       sourceRef: {
         provider: "netease" as const,
-        trackId: "123456"
+        trackId: "999999"
       }
     };
 
-    expect(resolveStableCurrentTrack(
-      initialTrack,
-      "track_cached",
-      [refreshedTrack]
-    )).toBe(refreshedTrack);
+    expect(resolveStableCurrentTrack(track, "track_1", [refreshedTrack])).toBe(refreshedTrack);
   });
 
-  it("derives playback identity from scalar fields instead of snapshot object identity", () => {
-    const first = resolveRoomPagePlaybackState({
-      roomSnapshot: createSnapshot({}),
-      peerId: "peer_host",
-      activeSessionId: "host"
-    });
+  it("derives scalar playback state fields from room snapshot", () => {
+    const first = resolveRoomPagePlaybackState({ roomSnapshot: createSnapshot() });
     const refreshed = resolveRoomPagePlaybackState({
-      roomSnapshot: createSnapshot({ track: { ...track } }),
-      peerId: "peer_host",
-      activeSessionId: "host"
+      roomSnapshot: createSnapshot({ track: { ...track } })
     });
 
-    expect(refreshed.playbackSurfaceKey).toBe(first.playbackSurfaceKey);
-    expect(refreshed.playbackTimelineKey).toBe(first.playbackTimelineKey);
-    expect(refreshed.playbackTopologySnapshot).toEqual(first.playbackTopologySnapshot);
-    expect(refreshed.isCurrentSourceOwner).toBe(true);
-  });
-
-  it("uses the current presence peer when a member becomes the source", () => {
-    const snapshot = createSnapshot({
-      sourceSessionId: "member",
-      sourcePeerId: "peer_member_old",
-      memberPeerId: "peer_member_current"
-    });
-
-    const playback = resolveRoomPagePlaybackState({
-      roomSnapshot: snapshot,
-      peerId: "peer_member_current",
-      activeSessionId: "member"
-    });
-
-    expect(playback.isCurrentSourceOwner).toBe(true);
-  });
-
-  it("keeps the local source active while its presence peer id is refreshed", () => {
-    const snapshot = createSnapshot({
-      sourceSessionId: "member",
-      sourcePeerId: "peer_member_old",
-      memberPeerId: "peer_member_current"
-    });
-
-    const playback = resolveRoomPagePlaybackState({
-      roomSnapshot: snapshot,
-      peerId: "peer_member_old",
-      activeSessionId: "member"
-    });
-
-    expect(playback.isCurrentSourceOwner).toBe(true);
-  });
-
-  it("keeps the local source active during transient reconnecting snapshots and drops when offline", () => {
-    const reconnectingSnapshot = createSnapshot({
-      sourceSessionId: "host",
-      sourcePeerId: null,
-      hostPeerId: null,
-      hostPresenceState: "reconnecting"
-    });
-    const offlineSnapshot = createSnapshot({
-      sourceSessionId: "host",
-      sourcePeerId: null,
-      hostPeerId: null,
-      hostPresenceState: "offline"
-    });
-
-    expect(
-      resolveRoomPagePlaybackState({
-        roomSnapshot: reconnectingSnapshot,
-        peerId: "peer_host",
-        activeSessionId: "host"
-      }).isCurrentSourceOwner
-    ).toBe(true);
-
-    expect(
-      resolveRoomPagePlaybackState({
-        roomSnapshot: offlineSnapshot,
-        peerId: "peer_host",
-        activeSessionId: "host"
-      }).isCurrentSourceOwner
-    ).toBe(false);
+    expect(refreshed.currentPlaybackTrackId).toBe(first.currentPlaybackTrackId);
+    expect(refreshed.playbackMediaEpoch).toBe(7);
+    expect(refreshed.playbackQueueVersion).toBe(3);
+    expect(refreshed.playbackRevision).toBe(5);
+    expect(refreshed.playbackStatus).toBe("playing");
   });
 });

@@ -26,6 +26,7 @@ function buildRoom(
       directoryPendingRequestCount: overrides.directoryPendingRequestCount ?? 0,
       directoryBroadcastState: overrides.directoryBroadcastState ?? null,
       directoryNowPlaying: overrides.directoryNowPlaying ?? null,
+      directoryRequiredProviders: overrides.directoryRequiredProviders ?? [],
       playbackStatus: overrides.playbackStatus ?? "paused"
     }
   };

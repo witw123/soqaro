@@ -40,24 +40,12 @@ describe("toHttpApiError", () => {
     });
   });
 
-  it("maps missing room resources and offline owners to API statuses", () => {
+  it("maps missing room resources to API statuses", () => {
     expect(toHttpApiError(new Error("Track not found in room: track_1"))).toEqual({
       status: HttpStatus.NOT_FOUND,
       body: {
         code: errorCodes.roomNotFound,
         message: "Track not found in room: track_1"
-      }
-    });
-
-    expect(
-      toHttpApiError(
-        new Error("Track owner is not online, so this song cannot be played right now.")
-      )
-    ).toEqual({
-      status: HttpStatus.CONFLICT,
-      body: {
-        code: errorCodes.trackOwnerOffline,
-        message: "Track owner is not online, so this song cannot be played right now."
       }
     });
   });
@@ -157,9 +145,6 @@ describe("toHttpApiError", () => {
 
     expect(toHttpApiError(new Error("当前房间不支持点歌请求。")).status).toBe(HttpStatus.BAD_REQUEST);
     expect(toHttpApiError(new Error("The current queue item is already playing.")).status).toBe(
-      HttpStatus.BAD_REQUEST
-    );
-    expect(toHttpApiError(new Error("Gapless transition is not ready.")).status).toBe(
       HttpStatus.BAD_REQUEST
     );
   });

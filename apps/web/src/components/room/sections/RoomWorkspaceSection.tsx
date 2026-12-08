@@ -12,7 +12,6 @@ import type { useTrackUploads } from "@/features/upload/use-track-uploads";
 import type { useRoomPageRoomActions } from "@/features/room/hooks/use-room-page-room-actions";
 import type { useRoomClipboardActions } from "@/components/room/hooks/use-room-clipboard-actions";
 import type { useRoomPageState } from "@/features/room/hooks/use-room-page-state";
-import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
 import { RoomWorkspace } from "@/components/room/RoomWorkspace";
 
 export type RoomWorkspaceSectionProps = {
@@ -22,7 +21,6 @@ export type RoomWorkspaceSectionProps = {
   statusMessage: string;
   workspaceViewModel: ReturnType<typeof useRoomWorkspaceViewModel>;
   roomSnapshot: RoomSnapshot | null;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   initialRoomId: string | null;
   currentTrack: TrackMeta | null;
   currentPlaybackPositionRef?: React.MutableRefObject<number>;
@@ -37,11 +35,9 @@ export type RoomWorkspaceSectionProps = {
   isRecoveringRoom: boolean;
   roomActions: ReturnType<typeof useRoomPageRoomActions>;
   clipboardActions: ReturnType<typeof useRoomClipboardActions>;
-  onFilesSelected: (files: FileList | File[] | null) => Promise<void>;
   onPlayQueueItem: (queueItemId: string) => Promise<void>;
   onPlayTrack: (trackId?: string) => Promise<void>;
   onTabChange: (tab: "library" | "search" | "local" | "members") => void;
-  onDiagnosticsVisibilityChange: (open: boolean) => void;
   onSeek: (positionMs: number) => void;
   socket: RoomSocket | null;
 };
@@ -53,7 +49,6 @@ function RoomWorkspaceSectionComponent({
   statusMessage,
   workspaceViewModel,
   roomSnapshot,
-  playbackBarrier,
   initialRoomId,
   currentTrack,
   currentPlaybackPositionRef,
@@ -68,11 +63,9 @@ function RoomWorkspaceSectionComponent({
   isRecoveringRoom,
   roomActions,
   clipboardActions,
-  onFilesSelected,
   onPlayQueueItem,
   onPlayTrack,
   onTabChange,
-  onDiagnosticsVisibilityChange,
   onSeek,
   socket
 }: RoomWorkspaceSectionProps) {
@@ -86,18 +79,13 @@ function RoomWorkspaceSectionComponent({
       statusMessage={statusMessage}
       statusTone={workspaceViewModel.statusTone}
       roomSnapshot={roomSnapshot}
-      playbackBarrier={playbackBarrier}
       roomId={roomSnapshot?.room.id ?? initialRoomId}
       currentTrack={currentTrack}
       currentPlaybackPositionRef={currentPlaybackPositionRef}
       canControlPlayback={canControlPlayback}
       canDeleteRoom={canDeleteRoom}
       canDisbandRoom={workspaceViewModel.canDisbandRoom}
-      uploadedTracks={uploads.uploadedTracks}
-      localStorageSummary={uploads.localStorageSummary}
       playlists={playlists}
-      onImportCachedTrack={uploads.importCachedTrack}
-      onSaveTrackToLocal={uploads.saveTrackToLocal}
       onLoadPlaylistIntoRoom={roomActions.loadPlaylistIntoRoom}
       onImportNeteaseTrack={uploads.handleNeteaseTrackImport}
       onImportQqMusicTrack={uploads.handleQqMusicTrackImport}
@@ -109,11 +97,6 @@ function RoomWorkspaceSectionComponent({
       onUpdateMemberPermissions={roomActions.updateMemberPermissions}
       onRemoveMember={roomActions.removeMember}
       onDeletePlaylist={roomActions.deletePlaylist}
-      peerDiagnostics={workspaceViewModel.workspacePeerDiagnostics.peerDiagnostics}
-      peerRecentEvents={workspaceViewModel.workspacePeerDiagnostics.peerRecentEvents}
-      localMemberState={workspaceViewModel.localMemberState}
-      iceConfigSource={workspaceViewModel.iceConfigSource}
-      iceConfigStatus={workspaceViewModel.iceConfigStatus}
       workspaceEntryHref={workspaceEntryHref}
       authEntryHref={authEntryHref}
       showRoomTransitionState={workspaceViewModel.showRoomTransitionState}
@@ -127,7 +110,6 @@ function RoomWorkspaceSectionComponent({
       onAwayRoom={onAwayRoom}
       onLeaveRoom={roomActions.handleLeaveRoomAction}
       onDeleteRoom={roomActions.handleDeleteRoomAction}
-      onFilesSelected={onFilesSelected}
       onAddToQueue={roomActions.addToQueue}
       onBatchAddToQueue={roomActions.batchAddToQueue}
       canReorderQueue={isHostControlledRoom ? isRoomHost : canReorderQueue}
@@ -143,7 +125,6 @@ function RoomWorkspaceSectionComponent({
       onPlayTrack={onPlayTrack}
       onRefreshRoom={roomActions.refreshRoomSnapshot}
       onTabChange={onTabChange}
-      onDiagnosticsVisibilityChange={onDiagnosticsVisibilityChange}
       onSeek={onSeek}
       socket={socket}
     />

@@ -51,7 +51,6 @@ export function Overview({
     { key: "bilibili", label: "哔哩哔哩", count: sourceDist.bilibili ?? 0, badgeColor: "text-radix-blue-11 bg-radix-blue-3 border-radix-blue-6" },
     { key: "netease", label: "网易云", count: sourceDist.netease ?? 0, badgeColor: "text-radix-red-11 bg-radix-red-3 border-radix-red-6" },
     { key: "qqmusic", label: "QQ音乐", count: sourceDist.qqmusic ?? 0, badgeColor: "text-radix-green-11 bg-radix-green-3 border-radix-green-6" },
-    { key: "local_upload", label: "本地上传", count: sourceDist.local_upload ?? 0, badgeColor: "text-radix-amber-11 bg-radix-amber-3 border-radix-amber-6" },
     { key: "alist", label: "Alist网盘", count: sourceDist.alist ?? 0, badgeColor: "text-foreground-muted bg-surface border-[var(--slate-6)]" }
   ];
 
@@ -82,7 +81,7 @@ export function Overview({
         <Metric
           label="异常与冲突"
           value={overview?.openIncidents ?? 0}
-          meta={`播放冲突 ${overview?.network.playbackConflicts ?? 0} / ICE 异常 ${overview?.network.iceFailures ?? 0}`}
+          meta={`播放冲突 ${overview?.network.playbackConflicts ?? 0} / 同步异常 ${overview?.network.realtimeFailures ?? 0}`}
           tone={incidentTone}
         />
       </section>

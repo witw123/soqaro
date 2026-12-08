@@ -5,21 +5,18 @@ import type { AuthSession, PlaybackSnapshot, RoomSnapshot, TrackMeta } from "@so
 import { BottomPlayer } from "./BottomPlayer";
 import { usePlayerAudioVisualizer } from "@/features/playback/use-player-audio-visualizer";
 import { useRoomPlayback } from "@/features/playback/use-room-playback";
-import { roomAudioOutput } from "@/features/playback/room-audio-output";
-import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
 import { hasRoomPermission } from "@/features/room/room-permissions";
 import { useRadioRecommendationFeedback } from "@/features/recommendations/radio-recommendation-feedback";
 
 type BottomPlayerControllerProps = {
   audioRef: React.RefObject<HTMLAudioElement | null>;
-  isSourceOwner: boolean;
   roomSnapshot: RoomSnapshot | null;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   activeSession: AuthSession | null;
   currentTrack: TrackMeta | null;
   canSeekPlayback: boolean;
   canControlPlaybackOverride?: boolean;
   resetEpoch: number;
+  getLocalPlaybackPositionMs?: () => number | null;
   onPlaybackPositionChange: (positionMs: number) => void;
   onVolumeChange: (volume: number) => void;
   onPlay: () => void;
@@ -41,14 +38,13 @@ type BottomPlayerControllerProps = {
 
 function BottomPlayerControllerBase({
   audioRef,
-  isSourceOwner,
   roomSnapshot,
-  playbackBarrier,
   activeSession,
   currentTrack,
   canSeekPlayback,
   canControlPlaybackOverride,
   resetEpoch,
+  getLocalPlaybackPositionMs,
   onPlaybackPositionChange,
   onVolumeChange,
   onPlay,
@@ -91,32 +87,20 @@ function BottomPlayerControllerBase({
     playback,
     tracks: roomSnapshot?.tracks ?? [],
     currentTrack,
-    getLocalPlaybackPositionMs: undefined,
-    playbackBarrier
+    getLocalPlaybackPositionMs
   });
-  const isPlaybackBarrierBlocked = playbackBarrier?.blocked === true;
-  // Feeds audioVisualizerStore for canvas consumers (VinylAuraVisualizer); sampling
-  // intentionally stays outside React state so this does not re-render per frame.
+
   usePlayerAudioVisualizer({
     audioRef,
-    outputStream: isSourceOwner ? roomAudioOutput.getBroadcastStream() : null,
-    playbackStatus: isPlaybackBarrierBlocked && playback?.status === "playing"
-      ? "paused"
-      : playback?.status,
+    outputStream: null,
+    playbackStatus: playback?.status,
     currentTrackId: playback?.currentTrackId,
-    mediaEpoch: playback?.mediaEpoch ?? null,
-    sourcePeerId: playback?.sourcePeerId ?? null,
-    sourceSessionId: playback?.sourceSessionId ?? null
+    mediaEpoch: playback?.mediaEpoch ?? null
   });
 
   useEffect(() => {
-    const barrierPositionMs = playbackBarrier?.holdPositionMs;
-    onPlaybackPositionChange(
-      isPlaybackBarrierBlocked && typeof barrierPositionMs === "number"
-        ? barrierPositionMs
-        : progressMs
-    );
-  }, [isPlaybackBarrierBlocked, playbackBarrier?.holdPositionMs, progressMs, onPlaybackPositionChange]);
+    onPlaybackPositionChange(progressMs);
+  }, [progressMs, onPlaybackPositionChange]);
 
   useEffect(() => {
     onVolumeChange(volume);
@@ -139,24 +123,28 @@ function BottomPlayerControllerBase({
     activeUserId: activeSession?.userId ?? null,
     roomSnapshot,
     progressMs,
-    isPlaying: playback?.status === "playing" && !isPlaybackBarrierBlocked
+    isPlaying: playback?.status === "playing"
   });
 
   return (
     <BottomPlayer
       roomId={roomSnapshot?.room.id}
-      roomTitle={roomSnapshot?.room.name || (roomSnapshot?.room.joinCode ? `房间 ${roomSnapshot.room.joinCode}` : null)}
+      roomTitle={
+        roomSnapshot?.room.name ||
+        (roomSnapshot?.room.joinCode ? `房间 ${roomSnapshot.room.joinCode}` : null)
+      }
       desktopLyricsSource="room"
       mobileVariant={mobileVariant}
       audioRef={audioRef}
       playback={playback}
-      playbackBarrier={playbackBarrier}
       canControlPlayback={canControlPlayback}
       canSeekPlayback={canSeekPlayback}
       progressMs={progressMs}
       seekDraft={seekDraft}
       setSeekDraft={setSeekDraft}
-      audioDurationMs={audioDurationMs || progressTrack?.durationMs || currentTrack?.durationMs || 0}
+      audioDurationMs={
+        audioDurationMs || progressTrack?.durationMs || currentTrack?.durationMs || 0
+      }
       volume={volume}
       setVolume={setVolume}
       syncProgressFromAudio={syncProgressFromAudio}

@@ -19,21 +19,9 @@ import { useFavoriteAlbums } from "@/features/favorites/use-favorite-albums";
 import { useFavoriteArtists } from "@/features/favorites/use-favorite-artists";
 import { useLocalPlayer } from "@/features/playback/local-player-context";
 import {
-  providerPlaybackCacheChangedEvent
-} from "@/features/playback/provider-track-cache";
-import {
-  buildPlaybackStatusMessage,
-  prepareTrackForImmediatePlayback,
-  toPlaybackPreparationErrorMessage
-} from "@/features/playback/provider-playback-preparation";
-import { downloadProviderTrackToLibrary } from "@/features/playback/provider-track-download";
-import {
-  listMergedLocalPlaylistTracks,
   localPlaylistTrackId,
-  toProviderTrackRecord,
-  upsertLocalPlaylistTrack,
-  type LocalPlaylistTrackRecord
-} from "@/features/playlist/local-playlist";
+  toProviderTrackRecord
+} from "@/features/playlist/local-playlist-mappers";
 import { type AnchoredDialogAnchor } from "@/components/ui/anchored-dialog";
 import { MediaArtwork } from "@/components/ui/media-artwork";
 import { useFavoriteTracks, favoriteTrackToCandidate } from "@/features/favorites/use-favorite-tracks";
@@ -85,8 +73,6 @@ export function FavoriteAlbumsPage({
   const [pending, setPending] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [localTracks, setLocalTracks] = useState<LocalPlaylistTrackRecord[]>([]);
-  const [playbackTracks, setPlaybackTracks] = useState<LocalPlaylistTrackRecord[]>([]);
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null);
   const [playlistPickerAnchor, setPlaylistPickerAnchor] = useState<AnchoredDialogAnchor | null>(null);
   const [playlistPickerOptions, setPlaylistPickerOptions] = useState<ProviderPlaylistPickerOption[]>([]);
@@ -95,48 +81,18 @@ export function FavoriteAlbumsPage({
     if (hydrated && !activeSession) router.replace(authEntryHref as Route);
   }, [activeSession, authEntryHref, hydrated, router]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void listMergedLocalPlaylistTracks().then((tracks) => {
-      if (!cancelled) setLocalTracks(tracks);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSession]);
-
-  useEffect(() => {
-    const handlePlaybackCacheChange = (event: Event) => {
-      const detail = (event as CustomEvent<{ fileHashes?: string[]; kind?: "add" | "remove" }>).detail ?? {};
-      if (detail.kind && detail.kind !== "remove") return;
-      const fileHashes = new Set(detail.fileHashes ?? []);
-      setPlaybackTracks((current) => current.filter((track) => !fileHashes.has(track.fileHash ?? "")));
-    };
-    window.addEventListener(providerPlaybackCacheChangedEvent, handlePlaybackCacheChange);
-    return () => window.removeEventListener(providerPlaybackCacheChangedEvent, handlePlaybackCacheChange);
-  }, []);
-
-  function getLocalRecord(track: Track) {
-    return localTracks.find((item) => item.id === localPlaylistTrackId(track))
-      ?? playbackTracks.find((item) => item.id === localPlaylistTrackId(track))
-      ?? toProviderTrackRecord(track);
-  }
-
   function toggleFavoriteSong(track: Track) {
     void toggleFavoriteTrack(track)
       .then(() => setStatusMessage(`已${isFavoriteTrack(track) ? "收藏" : "取消收藏"}《${track.title}》。`))
       .catch((error) => setErrorMessage(toErrorMessage(error)));
   }
 
-  function favoriteTrackActions() {
+  function favoriteTrackActions(): ProviderAlbumTrackActions {
     return {
-      isDownloaded: (track: Track) => getLocalRecord(track).availableOffline,
       isPlayable: () => true,
-      isQueueable: (track: Track) => player.isTrackPlayable(getLocalRecord(track)) || playbackTracks.some((item) => item.id === localPlaylistTrackId(track) && !!item.fileHash),
-      isQueued: (track: Track) => player.queue.some((item) => item.trackId === getLocalRecord(track).id),
-      isDownloading: (track: Track) => pending === `download:${track.provider}:${track.providerTrackId}`,
+      isQueueable: () => true,
+      isQueued: (track: Track) => player.queue.some((item) => item.trackId === localPlaylistTrackId(track)),
       isPreparingPlayback: (track: Track) => pending === `play:${track.provider}:${track.providerTrackId}` || pending === `queue:${track.provider}:${track.providerTrackId}`,
-      onDownload: (track: Track) => void downloadTrack(track),
       onAddToQueue: (track: Track) => void queueFavoriteTrack(track),
       onPlay: (track: Track) => void playFavoriteTrack(track),
       onAddToPlaylist: (track: Track, anchor: AnchoredDialogAnchor) => void openPlaylistPicker(track, anchor),
@@ -159,24 +115,15 @@ export function FavoriteAlbumsPage({
     }
   }
 
-  async function prepareFavoriteTrack(track: Track) {
-    const prepared = await prepareTrackForImmediatePlayback(track);
-    setPlaybackTracks((current) => [...current.filter((item) => item.id !== prepared.record.id), prepared.record]);
-    return prepared;
-  }
-
   async function queueFavoriteTrack(track: Track) {
     if (pending) return;
     setPending(`queue:${track.provider}:${track.providerTrackId}`);
     setErrorMessage(null);
     try {
-      // Queueing prepares the audio too, otherwise the queued item could
-      // never start playing once its turn arrives.
-      const prepared = await prepareFavoriteTrack(track);
-      player.addToQueue(prepared.record);
+      player.addToQueue(toProviderTrackRecord(track));
       setStatusMessage(`《${track.title}》已加入播放队列。`);
     } catch (error) {
-      setErrorMessage(toPlaybackPreparationErrorMessage(error, `《${track.title}》加入队列失败，请稍后重试。`));
+      setErrorMessage(toErrorMessage(error));
     } finally {
       setPending(null);
     }
@@ -188,64 +135,12 @@ export function FavoriteAlbumsPage({
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const prepared = await prepareFavoriteTrack(track);
-      await player.playTrack(prepared.record);
-      setStatusMessage(buildPlaybackStatusMessage(track.title, prepared.source));
-    } catch (error) {
-      setErrorMessage(toPlaybackPreparationErrorMessage(error, `《${track.title}》播放失败，请稍后重试。`));
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function downloadTrack(track: Track): Promise<boolean> {
-    const existing = localTracks.find((item) => item.id === localPlaylistTrackId(track));
-    if (existing?.availableOffline) return true;
-    if (pending) return false;
-    setPending(`download:${track.provider}:${track.providerTrackId}`);
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      const updatedTrack = await downloadProviderTrackToLibrary({ track, existing });
-      setLocalTracks((current) => [...current.filter((item) => item.id !== updatedTrack.id), updatedTrack]);
-      setStatusMessage(`《${updatedTrack.title}》已下载到本地音乐目录。`);
-      return true;
+      await player.playTrack(toProviderTrackRecord(track));
+      setStatusMessage(`正在播放《${track.title}》`);
     } catch (error) {
       setErrorMessage(toErrorMessage(error));
-      return false;
     } finally {
       setPending(null);
-    }
-  }
-
-  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState({ completed: 0, total: 0 });
-
-  async function downloadAllFavoriteTracks() {
-    const candidateTracks = favoriteTracks.map(favoriteTrackToCandidate);
-    const downloadable = candidateTracks.filter((track) => !getLocalRecord(track).availableOffline);
-    if (isDownloadingAll || pending || downloadable.length === 0) return;
-    setIsDownloadingAll(true);
-    setDownloadProgress({ completed: 0, total: downloadable.length });
-    setErrorMessage(null);
-    setStatusMessage(null);
-    let downloadedCount = 0;
-    let failedCount = 0;
-    try {
-      for (let index = 0; index < downloadable.length; index += 1) {
-        const item = downloadable[index];
-        const success = await downloadTrack(item);
-        if (success) downloadedCount += 1;
-        else failedCount += 1;
-        setDownloadProgress({ completed: index + 1, total: downloadable.length });
-      }
-      setStatusMessage(
-        failedCount > 0
-          ? `已下载 ${downloadedCount} 首，${failedCount} 首下载失败。`
-          : `已成功下载 ${downloadedCount} 首歌曲到本地。`
-      );
-    } finally {
-      setIsDownloadingAll(false);
     }
   }
 
@@ -256,10 +151,10 @@ export function FavoriteAlbumsPage({
       setPending("playAllFavorites");
       setErrorMessage(null);
       setStatusMessage(null);
-      await player.playTracks(candidateTracks.map(getLocalRecord));
+      await player.playTracks(candidateTracks.map((track) => toProviderTrackRecord(track)));
       setStatusMessage(`已开启收藏全部 ${candidateTracks.length} 首歌曲播放`);
     } catch (error) {
-      setErrorMessage(toPlaybackPreparationErrorMessage(error, "播放收藏歌曲失败，请稍后重试。"));
+      setErrorMessage(toErrorMessage(error));
     } finally {
       setPending(null);
     }
@@ -282,9 +177,6 @@ export function FavoriteAlbumsPage({
     try {
       const resolvedTrack = await resolveTrackArtwork(track);
       const trackId = localPlaylistTrackId(resolvedTrack);
-      const record = toProviderTrackRecord(resolvedTrack, localTracks.find((item) => item.id === trackId));
-      await upsertLocalPlaylistTrack(record);
-      setLocalTracks((current) => [...current.filter((item) => item.id !== record.id), record]);
       if (!option.playlist.trackIds.includes(trackId)) {
         await soqaroApi.updatePlaylist(option.playlist.id, { trackIds: [...option.playlist.trackIds, trackId] });
         setStatusMessage(`《${resolvedTrack.title}》已加入“${option.playlist.title}”。`);
@@ -361,17 +253,12 @@ export function FavoriteAlbumsPage({
   }
 
   const favoriteCandidateTracks = favoriteTracks.map(favoriteTrackToCandidate);
-  const favoriteDownloadedCount = favoriteCandidateTracks.filter((track) => getLocalRecord(track).availableOffline).length;
 
   const favoriteBody = (
     <div className={embedded ? "min-w-0 pb-1" : ""}>
       {favoriteView === "tracks" ? (
         <FavoriteTracksSection
-          downloadProgress={downloadProgress}
-          downloadedCount={favoriteDownloadedCount}
-          isDownloadingAll={isDownloadingAll}
           loading={favoriteTracksLoading}
-          onDownloadAll={downloadAllFavoriteTracks}
           onPlayAll={playAllFavoriteTracks}
           trackActions={favoriteTrackActions()}
           tracks={favoriteCandidateTracks}
@@ -385,21 +272,7 @@ export function FavoriteAlbumsPage({
           onBack={() => setDetail(null)}
           onToggleFavorite={() => removeAlbum(detailItem)}
           pending={pending}
-          trackActions={{
-            isDownloaded: (track) => getLocalRecord(track).availableOffline,
-            isPlayable: () => true,
-            isQueueable: (track) => player.isTrackPlayable(getLocalRecord(track)) || playbackTracks.some((item) => item.id === localPlaylistTrackId(track) && !!item.fileHash),
-            isQueued: (track) => player.queue.some((item) => item.trackId === getLocalRecord(track).id),
-            isDownloading: (track) => pending === `download:${track.provider}:${track.providerTrackId}`,
-            isPreparingPlayback: (track) => pending === `play:${track.provider}:${track.providerTrackId}` || pending === `queue:${track.provider}:${track.providerTrackId}`,
-            onDownload: (track) => void downloadTrack(track),
-            onAddToQueue: (track) => void queueFavoriteTrack(track),
-            onPlay: (track) => void playFavoriteTrack(track),
-            onAddToPlaylist: (track, anchor) => void openPlaylistPicker(track, anchor),
-            isFavorite: (track) => isFavoriteTrack(track),
-            isTogglingFavorite: (track) => pendingFavoriteKey === `${track.provider}:${track.providerTrackId}`,
-            onToggleFavorite: toggleFavoriteSong
-          }}
+          trackActions={favoriteTrackActions()}
         />
       ) : (
         <section className="mt-4">
@@ -575,20 +448,12 @@ function FavoriteTracksSection({
   loading,
   tracks,
   trackActions,
-  downloadedCount,
-  onDownloadAll,
-  onPlayAll,
-  isDownloadingAll,
-  downloadProgress
+  onPlayAll
 }: {
   loading: boolean;
   tracks: Track[];
   trackActions: ProviderAlbumTrackActions;
-  downloadedCount: number;
-  onDownloadAll?: () => void;
   onPlayAll?: () => void;
-  isDownloadingAll?: boolean;
-  downloadProgress?: { completed: number; total: number };
 }) {
   if (loading && tracks.length === 0) {
     return <div className="mt-6 flex min-h-64 items-center justify-center rounded-2xl border border-dashed border-surface-border text-sm text-foreground-muted">正在加载收藏歌曲…</div>;
@@ -596,26 +461,13 @@ function FavoriteTracksSection({
   if (tracks.length === 0) {
     return <div className="mt-6 flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border px-6 text-center"><HeartIcon /><p className="mt-4 text-sm font-medium text-foreground-muted">还没有收藏歌曲</p><p className="mt-2 text-xs text-foreground-muted">在发现、歌单或播放器中点击心形按钮收藏歌曲。</p></div>;
   }
-  const downloadableCount = tracks.length - downloadedCount;
   return (
     <section className="mt-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-surface-border pb-3">
         <span className="text-xs font-medium text-foreground-muted">
-          {tracks.length} 首歌曲，已下载 {downloadedCount} 首
+          共 {tracks.length} 首歌曲
         </span>
         <div className="flex items-center gap-2">
-          {onDownloadAll && downloadableCount > 0 ? (
-            <Button
-              disabled={isDownloadingAll}
-              onClick={onDownloadAll}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              <svg aria-hidden="true" fill="none" height="14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" viewBox="0 0 24 24" width="14"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14" /></svg>
-              {isDownloadingAll ? `下载中 ${downloadProgress?.completed ?? 0}/${downloadProgress?.total ?? downloadableCount}` : "一键下载全部"}
-            </Button>
-          ) : null}
           {onPlayAll ? (
             <Button onClick={onPlayAll} size="sm" type="button">
               <svg aria-hidden="true" fill="currentColor" height="14" viewBox="0 0 24 24" width="14"><path d="M8 5v14l11-7z" /></svg>

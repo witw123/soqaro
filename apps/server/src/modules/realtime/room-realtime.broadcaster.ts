@@ -4,14 +4,10 @@ import type {
   RoomLibraryPatchPayload,
   RoomChatDeletedPayload,
   RoomPlaybackPatchPayload,
-  RoomPlaybackReadinessPayload,
   RoomPresencePatchPayload,
   RoomQueuePatchPayload,
   RoomMemberRemovedPayload,
-  RoomSnapshot,
-  RoomTrackDeletedPayload,
-  RoomTrackAssetReadyPayload,
-  RoomTrackAssetUnavailablePayload
+  RoomSnapshot
 } from "@soqaro/shared";
 import type { Server } from "socket.io";
 import { RedisService } from "../../infra/redis/redis.service";
@@ -21,14 +17,10 @@ import {
   roomLibraryPatchChannel,
   roomMemberRemovedChannel,
   roomPlaybackPatchChannel,
-  roomPlaybackReadinessChannel,
   roomPresencePatchChannel,
   roomQueuePatchChannel,
   roomSnapshotChannel,
-  roomSnapshotMissingChannel,
-  roomTrackDeletedChannel,
-  roomTrackAssetReadyChannel,
-  roomTrackAssetUnavailableChannel
+  roomSnapshotMissingChannel
 } from "./room-realtime.channels";
 
 @Injectable()
@@ -151,49 +143,6 @@ export class RoomRealtimeBroadcaster {
     };
     this.server?.to(roomId).emit("room.library.patch", message);
     this.publish(roomLibraryPatchChannel, {
-      sourceId: this.instanceId,
-      roomId,
-      payload: message
-    });
-  }
-
-  emitPlaybackReadiness(roomId: string, payload: Omit<RoomPlaybackReadinessPayload, "roomId">) {
-    const message: RoomPlaybackReadinessPayload = {
-      roomId,
-      ...payload
-    };
-    this.server?.to(roomId).emit("room.playback.readiness", message);
-    this.publish(roomPlaybackReadinessChannel, {
-      sourceId: this.instanceId,
-      roomId,
-      payload: message
-    });
-  }
-
-  emitTrackDeleted(roomId: string, payload: Omit<RoomTrackDeletedPayload, "roomId">) {
-    const message: RoomTrackDeletedPayload = { roomId, ...payload };
-    this.server?.to(roomId).emit("room.track.deleted", message);
-    this.publish(roomTrackDeletedChannel, {
-      sourceId: this.instanceId,
-      roomId,
-      payload: message
-    });
-  }
-
-  emitTrackAssetReady(roomId: string, payload: Omit<RoomTrackAssetReadyPayload, "roomId">) {
-    const message: RoomTrackAssetReadyPayload = { roomId, ...payload };
-    this.server?.to(roomId).emit("room.track.asset.ready", message);
-    this.publish(roomTrackAssetReadyChannel, {
-      sourceId: this.instanceId,
-      roomId,
-      payload: message
-    });
-  }
-
-  emitTrackAssetUnavailable(roomId: string, payload: Omit<RoomTrackAssetUnavailablePayload, "roomId">) {
-    const message: RoomTrackAssetUnavailablePayload = { roomId, ...payload };
-    this.server?.to(roomId).emit("room.track.asset.unavailable", message);
-    this.publish(roomTrackAssetUnavailableChannel, {
       sourceId: this.instanceId,
       roomId,
       payload: message

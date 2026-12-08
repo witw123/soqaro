@@ -30,9 +30,6 @@ function buildSnapshot(roomId = "room_1"): RoomSnapshot {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        sourceSessionId: null,
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 1,
@@ -159,8 +156,7 @@ describe("room snapshot handoff", () => {
       roomId: "room_full",
       roomDeleted: false,
       roomRevision: 7,
-      snapshot: fullSnapshot,
-      deletedTracks: []
+      snapshot: fullSnapshot
     });
 
     const resolved = await prepareRoomJoinHandoff(joined, {

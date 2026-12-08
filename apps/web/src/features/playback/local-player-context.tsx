@@ -19,35 +19,23 @@ import type {
   TrackMeta
 } from "@soqaro/shared";
 import { takeNextShuffleTrack, synchronizeShuffleBagTrackIds } from "@soqaro/shared";
-import { getCachedLibraryTrackSummary, type LocalPlaylistTrackRecord } from "@/features/library/indexeddb";
-import {
-  cacheProviderTrackForPlayback,
-  providerPlaybackCacheChangedEvent,
-  releaseProviderTrackPlaybackCache
-} from "@/features/playback/provider-track-cache";
-import { prepareTrackForImmediatePlayback } from "./provider-playback-preparation";
-import { canPrepareProviderTrack, getQueuePreloadWindow, QueuePreloader } from "./queue-preload";
-import { listMergedLocalPlaylistTracks, toCachedProviderTrack } from "@/features/playlist/local-playlist";
-import { roomAudioOutput } from "@/features/playback/room-audio-output";
+import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import {
   appSettingsChangeEvent,
   getAppSettings,
   updateAppSettings
 } from "@/features/settings/settings-store";
-import { resolveLoudnessGainDb } from "./loudness";
+import { fetchProviderLyricsCached } from "./lyrics";
 import {
   buildLocalPlaybackSnapshot,
   buildLocalQueueItemId,
-  enrichTrackMetadata,
-  loadLocalAudioFile,
   localQueueOwnerId,
-  mergeLocalTrackRecord,
   popPreviousPlayedTrackIndex,
   pushPlayedTrackHistory,
   resolveBatchPlaySelection,
+  resolveLocalRecordStreamUrl,
   toTrackMeta
 } from "./local-player-track-utils";
-import { soqaroApi } from "@/lib/network/soqaro-api";
 
 type LocalPlayerContextValue = {
   audioRef: RefObject<HTMLAudioElement | null>;
@@ -84,19 +72,25 @@ type LocalPlayerContextValue = {
 };
 
 const LocalPlayerContext = createContext<LocalPlayerContextValue | null>(null);
-
-/**
- * Playback progress changes ~4x/second while playing. Keeping it out of the main
- * context value stops every useLocalPlayer consumer from re-rendering on each tick;
- * only progress-aware subscribers (the persistent player) use this context.
- */
 const LocalPlayerProgressContext = createContext(0);
+
+async function tryPlayAudioElement(
+  audio: HTMLAudioElement,
+  isCurrent: () => boolean
+): Promise<boolean> {
+  if (!isCurrent()) return false;
+  try {
+    await audio.play();
+    return isCurrent();
+  } catch {
+    return false;
+  }
+}
 
 export function LocalPlayerProvider({ children, active }: { children: ReactNode; active: boolean }) {
   const activeRef = useRef(active);
   activeRef.current = active;
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
   const queueRef = useRef<LocalPlaylistTrackRecord[]>([]);
   const playbackRecordsRef = useRef<LocalPlaylistTrackRecord[]>([]);
   const playbackSequenceKindRef = useRef<"queue" | "direct" | "playlist">("direct");
@@ -106,38 +100,20 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   const shuffleBagRef = useRef<string[]>([]);
   const playedHistoryRef = useRef<string[]>([]);
   const playRequestRef = useRef(0);
-  const playAbortRef = useRef<AbortController | null>(null);
-  const preparingTrackIdRef = useRef<string | null>(null);
-  const queuePreloaderRef = useRef<QueuePreloader | null>(null);
-  const metadataEnrichedHashesRef = useRef(new Set<string>());
   const progressRef = useRef(0);
   const revisionRef = useRef(0);
   const mediaEpochRef = useRef(0);
   const [queueRecords, setQueueRecords] = useState<LocalPlaylistTrackRecord[]>([]);
-  const [libraryRecords, setLibraryRecords] = useState<LocalPlaylistTrackRecord[]>([]);
   const [currentRecord, setCurrentRecord] = useState<LocalPlaylistTrackRecord | null>(null);
   const [playback, setPlayback] = useState<PlaybackSnapshot | null>(null);
   const [progressMs, setProgressMs] = useState(0);
   const [seekDraft, setSeekDraft] = useState<number | null>(null);
   const [audioDurationMs, setAudioDurationMs] = useState(0);
   const [volume, setVolume] = useState(() => getAppSettings().playback.defaultVolume);
-  const [loudnessNormalization, setLoudnessNormalization] = useState(
-    () => getAppSettings().playback.loudnessNormalization
-  );
   const lastSettingsDefaultVolumeRef = useRef<number | null>(null);
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>(
     () => getAppSettings().playback.localPlaybackMode
   );
-  const loudnessGainDb = resolveLoudnessGainDb(
-    currentRecord,
-    loudnessNormalization
-  );
-
-  const refreshLibraryRecords = useCallback(async () => {
-    const tracks = await listMergedLocalPlaylistTracks();
-    setLibraryRecords(tracks);
-    return tracks;
-  }, []);
 
   useEffect(() => {
     queueRef.current = queueRecords;
@@ -152,7 +128,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   }, [progressMs]);
 
   useEffect(() => {
-    setPlayback((current) => current ? { ...current, playbackMode } : current);
+    setPlayback((current) => (current ? { ...current, playbackMode } : current));
   }, [playbackMode]);
 
   useEffect(() => {
@@ -172,13 +148,13 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   useEffect(() => {
     const syncPlaybackSettings = () => {
       const settings = getAppSettings();
-      const defaultVolumeChanged = lastSettingsDefaultVolumeRef.current === null ||
+      const defaultVolumeChanged =
+        lastSettingsDefaultVolumeRef.current === null ||
         lastSettingsDefaultVolumeRef.current !== settings.playback.defaultVolume;
       lastSettingsDefaultVolumeRef.current = settings.playback.defaultVolume;
       if (defaultVolumeChanged) {
         setVolume(settings.playback.defaultVolume);
       }
-      setLoudnessNormalization(settings.playback.loudnessNormalization);
       setPlaybackMode(settings.playback.localPlaybackMode);
     };
     syncPlaybackSettings();
@@ -191,42 +167,17 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   }, []);
 
   useEffect(() => {
-    const refresh = () => {
-      void refreshLibraryRecords().catch(() => undefined);
-    };
-    const handleVisibilityChange = () => {
-      if (!document.hidden) refresh();
-    };
-
-    refresh();
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, [refreshLibraryRecords]);
-
-  useEffect(() => {
     const audio = audioRef.current;
     return () => {
       playRequestRef.current += 1;
-      playAbortRef.current?.abort();
       audio?.pause();
-      if (objectUrlRef.current) {
-        URL.revokeObjectURL(objectUrlRef.current);
-      }
     };
   }, []);
 
-  const isTrackPlayable = useCallback(
-    (track: LocalPlaylistTrackRecord) =>
-      canPrepareProviderTrack(track) ||
-      (track.provider === "alist" && Boolean(track.fileName || track.providerTrackId)) ||
-      Boolean(track.fileHash && (track.availableOffline || track.fileName)),
-    []
-  );
+  const isTrackPlayable = useCallback((track: LocalPlaylistTrackRecord) => {
+    const quality = getAppSettings().playback.preferredAudioQuality;
+    return Boolean(resolveLocalRecordStreamUrl(track, quality));
+  }, []);
 
   const createPlaybackSnapshot = useCallback(
     (input: {
@@ -250,17 +201,6 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     [playbackMode]
   );
 
-  const loadAudioFile = useCallback(
-    (track: LocalPlaylistTrackRecord) => loadLocalAudioFile(track),
-    []
-  );
-
-  const enrichTrack = useCallback(
-    (track: LocalPlaylistTrackRecord, file: Blob) =>
-      enrichTrackMetadata(track, file, metadataEnrichedHashesRef.current),
-    []
-  );
-
   const updateQueueRecord = useCallback((record: LocalPlaylistTrackRecord) => {
     const nextQueue = queueRef.current.map((item) =>
       item.id === record.id ? record : item
@@ -276,336 +216,250 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         ...nextQueue.filter((candidate) => candidate.id !== currentRecordRef.current?.id)
       ];
     }
-    setLibraryRecords((current) => current.map((item) =>
-      item.id === record.id ? record : item
-    ));
   }, []);
 
-  const playRecords = useCallback(async (
-    records: LocalPlaylistTrackRecord[],
-    startIndex = 0,
-    sequenceKind: "queue" | "direct" | "playlist" = "direct",
-    options?: { recordHistory?: boolean; throwOnError?: boolean }
-  ) => {
-    if (!activeRef.current) return;
-    nextQueueItemIdRef.current = null;
-    let nextRecords = records.filter((track, index, list) =>
-      list.findIndex((candidate) => candidate.id === track.id) === index
-    );
-    if (nextRecords.length === 0) return;
+  const playRecords = useCallback(
+    async (
+      records: LocalPlaylistTrackRecord[],
+      startIndex = 0,
+      sequenceKind: "queue" | "direct" | "playlist" = "direct",
+      options?: { recordHistory?: boolean; throwOnError?: boolean }
+    ) => {
+      if (!activeRef.current) return;
+      nextQueueItemIdRef.current = null;
+      const nextRecords = records.filter(
+        (track, index, list) => list.findIndex((candidate) => candidate.id === track.id) === index
+      );
+      if (nextRecords.length === 0) return;
 
-    const requestId = ++playRequestRef.current;
-    playAbortRef.current?.abort();
-    const controller = new AbortController();
-    playAbortRef.current = controller;
-    const normalizedStartIndex = Math.min(Math.max(0, startIndex), nextRecords.length - 1);
-    const shouldSkipMissingFiles = sequenceKind !== "direct" && playbackMode !== "single";
-    const shouldWrapSequence = sequenceKind !== "direct" && playbackMode !== "shuffle" && playbackMode !== "single";
-    const candidateCount = shouldSkipMissingFiles ? nextRecords.length : 1;
-    let selectedIndex = normalizedStartIndex;
-    let record: LocalPlaylistTrackRecord | undefined;
-    let file: Blob | null = null;
-    let lastPrepareError: unknown = null;
+      const requestId = ++playRequestRef.current;
+      const quality = getAppSettings().playback.preferredAudioQuality;
+      const normalizedStartIndex = Math.min(Math.max(0, startIndex), nextRecords.length - 1);
+      const shouldSkipUnplayable = sequenceKind !== "direct" && playbackMode !== "single";
+      const shouldWrapSequence =
+        sequenceKind !== "direct" && playbackMode !== "shuffle" && playbackMode !== "single";
+      const candidateCount = shouldSkipUnplayable ? nextRecords.length : 1;
 
-    for (let offset = 0; offset < candidateCount; offset += 1) {
-      const candidateIndex = playbackMode === "shuffle" || shouldWrapSequence
-        ? (normalizedStartIndex + offset) % nextRecords.length
-        : normalizedStartIndex + offset;
-      if (candidateIndex >= nextRecords.length) break;
-      let candidate = nextRecords[candidateIndex];
-      preparingTrackIdRef.current = candidate.id;
-      if (canPrepareProviderTrack(candidate)) {
-        try {
-          candidate = (await prepareTrackForImmediatePlayback(candidate, {
-            signal: controller.signal
-          })).record;
-        } catch (error) {
-          if (requestId !== playRequestRef.current || controller.signal.aborted) return;
-          lastPrepareError = error;
-          continue;
+      let selectedIndex = normalizedStartIndex;
+      let record: LocalPlaylistTrackRecord | undefined;
+      let mediaSourceUrl: string | null = null;
+
+      for (let offset = 0; offset < candidateCount; offset += 1) {
+        const candidateIndex =
+          playbackMode === "shuffle" || shouldWrapSequence
+            ? (normalizedStartIndex + offset) % nextRecords.length
+            : normalizedStartIndex + offset;
+        if (candidateIndex >= nextRecords.length) break;
+        const candidate = nextRecords[candidateIndex];
+        const streamUrl = resolveLocalRecordStreamUrl(candidate, quality);
+        if (streamUrl) {
+          selectedIndex = candidateIndex;
+          record = candidate;
+          mediaSourceUrl = streamUrl;
+          break;
         }
       }
-      const candidateFile = await loadAudioFile(candidate).catch(() => null);
-      if (requestId !== playRequestRef.current) return;
-      const isPlayableBilibiliStream = !candidateFile && candidate.provider === "bilibili" && !!candidate.providerTrackId;
-      if (candidateFile || isPlayableBilibiliStream) {
-        nextRecords = nextRecords.map((item, index) => index === candidateIndex ? candidate : item);
-        selectedIndex = candidateIndex;
-        record = candidate;
-        file = candidateFile;
-        break;
+
+      if (requestId !== playRequestRef.current || !activeRef.current) return;
+      if (!record || !mediaSourceUrl) {
+        if (options?.throwOnError) {
+          throw new Error("未找到可播放的音频流。");
+        }
+        return;
       }
-    }
 
-    if (requestId !== playRequestRef.current || !activeRef.current) return;
-    preparingTrackIdRef.current = null;
-    const isBilibiliStream = !file && record?.provider === "bilibili" && !!record.providerTrackId;
-    if (!record || (!file && !isBilibiliStream)) {
-      if (options?.throwOnError) {
-        throw lastPrepareError instanceof Error
-          ? lastPrepareError
-          : new Error("未找到可播放的音频资源。");
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      mediaEpochRef.current += 1;
+      playbackSequenceKindRef.current = sequenceKind;
+      if (options?.recordHistory !== false) {
+        playedHistoryRef.current = pushPlayedTrackHistory(
+          playedHistoryRef.current,
+          currentRecordRef.current?.id,
+          record.id
+        );
       }
-      return;
-    }
-
-    const audio = audioRef.current;
-    if (!audio) return;
-
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
-    }
-    const mediaSourceUrl = file
-      ? URL.createObjectURL(file)
-      : soqaroApi.getBilibiliAudioStreamUrl(record.providerTrackId!);
-    if (file) {
-      objectUrlRef.current = mediaSourceUrl;
-    }
-    mediaEpochRef.current += 1;
-    playbackSequenceKindRef.current = sequenceKind;
-    if (options?.recordHistory !== false) {
-      playedHistoryRef.current = pushPlayedTrackHistory(
-        playedHistoryRef.current,
-        currentRecordRef.current?.id,
-        record.id
-      );
-    }
-    if (playbackMode === "shuffle") {
-      shuffleBagRef.current = shuffleBagRef.current.filter((trackId) => trackId !== record.id);
-    }
-    const nextQueue = queueRef.current.map((item) =>
-      item.id === record?.id ? record : item
-    );
-    if (nextQueue.some((item, index) => item !== queueRef.current[index])) {
-      queueRef.current = nextQueue;
-      setQueueRecords(nextQueue);
-    }
-    playbackRecordsRef.current = sequenceKind === "queue" ? nextQueue : nextRecords;
-    currentIndexRef.current = sequenceKind === "queue"
-      ? nextQueue.findIndex((item) => item.id === record.id)
-      : selectedIndex;
-    setLibraryRecords((current) => current.map((item) =>
-      item.id === record?.id || (!!item.fileHash && item.fileHash === record?.fileHash)
-        ? record!
-        : item
-    ));
-    currentRecordRef.current = record;
-    setCurrentRecord(record);
-    setProgressMs(0);
-    setSeekDraft(null);
-    setAudioDurationMs(record.durationMs);
-    setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: 0 }));
-
-    audio.pause();
-    audio.src = mediaSourceUrl;
-    audio.load();
-
-    // 如果是通过流式直接起播的 B 站音轨，触发后台静默写入本地缓存供后续离线使用
-    if (isBilibiliStream) {
-      const providerTrack = toCachedProviderTrack(record);
-      if (providerTrack) {
-        void cacheProviderTrackForPlayback(providerTrack).then((cached) => {
-          updateQueueRecord(cached);
-        }).catch(() => undefined);
+      if (playbackMode === "shuffle") {
+        shuffleBagRef.current = shuffleBagRef.current.filter((trackId) => trackId !== record.id);
       }
-    }
 
-    roomAudioOutput.applyVolume({
-      localAudio: audio,
-      volume,
-      loudnessGainDb: resolveLoudnessGainDb(record, loudnessNormalization)
-    });
-    const playResult = await roomAudioOutput.playElement(audio, {
-      force: true,
-      isCurrent: () => activeRef.current && requestId === playRequestRef.current
-    });
-    if (!activeRef.current) {
-      audio.pause();
-      return;
-    }
-    if (playResult.ok) {
-      if (requestId !== playRequestRef.current) return;
-      const startedAt = new Date(Date.now() - audio.currentTime * 1000).toISOString();
-      setPlayback(createPlaybackSnapshot({
-        record,
-        status: "playing",
-        positionMs: audio.currentTime * 1000,
-        startedAt
-      }));
-    } else {
-      if (requestId !== playRequestRef.current) return;
-      // Keep the selected track visible so the next explicit play click can
-      // retry after a browser autoplay policy rejection.
-      setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: 0 }));
-    }
-    // Metadata parsing must not delay binding or starting the audio element.
-    const playingRecord = record;
-    if (canPrepareProviderTrack(playingRecord) || !file) return;
-    void enrichTrack(playingRecord, file).then((enriched) => {
-      if (requestId !== playRequestRef.current) return;
-      currentRecordRef.current = enriched;
-      setCurrentRecord(enriched);
       const nextQueue = queueRef.current.map((item) =>
-        item.id === enriched.id ? enriched : item
+        item.id === record.id ? record : item
       );
-      queueRef.current = nextQueue;
-      setQueueRecords(nextQueue);
-    }).catch(() => undefined);
-  }, [
-    createPlaybackSnapshot,
-    enrichTrack,
-    loadAudioFile,
-    loudnessNormalization,
-    playbackMode,
-    updateQueueRecord,
-    volume
-  ]);
-
-  const playTrack = useCallback(async (inputTrack: LocalPlaylistTrackRecord) => {
-    if (!activeRef.current) throw new Error("请先退出房间，再播放个人歌曲。");
-    const track = mergeLocalTrackRecord(inputTrack, libraryRecords);
-    const existingIndex = queueRef.current.findIndex((candidate) => candidate.id === track.id);
-    if (existingIndex >= 0) {
-      const nextQueue = queueRef.current.map((item, idx) => idx === existingIndex ? track : item);
-      queueRef.current = nextQueue;
-      setQueueRecords(nextQueue);
-      await playRecords(nextQueue, existingIndex, "queue", { throwOnError: true });
-      return;
-    }
-
-    const nextQueue = [...queueRef.current, track];
-    queueRef.current = nextQueue;
-    setQueueRecords(nextQueue);
-    if (playbackMode === "shuffle") {
-      shuffleBagRef.current = synchronizeShuffleBagTrackIds(
-        shuffleBagRef.current,
-        nextQueue.map((item) => item.id),
-        currentRecordRef.current?.id ?? null,
-        [track.id]
-      );
-    }
-    await playRecords(nextQueue, nextQueue.length - 1, "queue", { throwOnError: true });
-  }, [libraryRecords, playbackMode, playRecords]);
-
-  const playTracks = useCallback(async (
-    tracksToPlay: LocalPlaylistTrackRecord[],
-    startIndex?: number
-  ) => {
-    if (!activeRef.current) throw new Error("请先退出房间，再播放个人歌曲。");
-    const resolvedTracks = tracksToPlay.map((track) => mergeLocalTrackRecord(track, libraryRecords));
-    const uniqueTracks = resolvedTracks.filter((track, index, list) =>
-      list.findIndex((candidate) => candidate.id === track.id) === index
-    );
-    if (uniqueTracks.length === 0) return;
-
-    const retainedIds = new Set(uniqueTracks.map((track) => track.id));
-    for (const previousTrack of queueRef.current) {
-      if (!retainedIds.has(previousTrack.id) && previousTrack.fileHash) {
-        void releaseProviderTrackPlaybackCache(previousTrack.fileHash).catch(() => undefined);
+      if (nextQueue.some((item, index) => item !== queueRef.current[index])) {
+        queueRef.current = nextQueue;
+        setQueueRecords(nextQueue);
       }
-    }
+      playbackRecordsRef.current = sequenceKind === "queue" ? nextQueue : nextRecords;
+      currentIndexRef.current =
+        sequenceKind === "queue"
+          ? nextQueue.findIndex((item) => item.id === record.id)
+          : selectedIndex;
 
-    queueRef.current = uniqueTracks;
-    setQueueRecords(uniqueTracks);
-    playedHistoryRef.current = [];
+      currentRecordRef.current = record;
+      setCurrentRecord(record);
+      setProgressMs(0);
+      setSeekDraft(null);
+      setAudioDurationMs(record.durationMs);
+      setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: 0 }));
 
-    const selection = resolveBatchPlaySelection({
-      tracks: uniqueTracks,
-      playbackMode,
-      startIndex,
-      isPlayable: isTrackPlayable
-    });
-    shuffleBagRef.current = selection.shuffleBag;
-    if (selection.selectedIndex >= 0) {
-      await playRecords(uniqueTracks, selection.selectedIndex, "queue", { throwOnError: true });
-    }
-  }, [isTrackPlayable, libraryRecords, playbackMode, playRecords]);
+      audio.pause();
+      audio.volume = Math.max(0, Math.min(1, volume));
+      audio.src = mediaSourceUrl;
+      audio.load();
 
-  useEffect(() => {
-    const preloader = new QueuePreloader(updateQueueRecord);
-    queuePreloaderRef.current = preloader;
-    return () => {
-      preloader.dispose();
-      queuePreloaderRef.current = null;
-    };
-  }, [updateQueueRecord]);
+      // Fetch lyrics lazily in the background when missing.
+      const playingRecord = record;
+      if (
+        !playingRecord.lyrics &&
+        (playingRecord.provider === "netease" ||
+          playingRecord.provider === "qqmusic" ||
+          playingRecord.provider === "bilibili")
+      ) {
+        void fetchProviderLyricsCached(playingRecord.provider, playingRecord.providerTrackId)
+          .then((lyricsResponse) => {
+            if (currentRecordRef.current?.id !== playingRecord.id) return;
+            const lyrics = (lyricsResponse.wordSyncedLyric ?? lyricsResponse.plainLyric)?.trim() || null;
+            const translatedLyrics = lyricsResponse.translatedLyric?.trim() || null;
+            const romanizedLyrics = lyricsResponse.romanizedLyric?.trim() || null;
+            if (!lyrics && !translatedLyrics && !romanizedLyrics) return;
+            const updated: LocalPlaylistTrackRecord = {
+              ...currentRecordRef.current,
+              lyrics,
+              translatedLyrics,
+              romanizedLyrics
+            };
+            currentRecordRef.current = updated;
+            setCurrentRecord(updated);
+            updateQueueRecord(updated);
+          })
+          .catch(() => undefined);
+      }
 
-  useEffect(() => {
-    const nextId = queueRecords.find(
-      (track) => buildLocalQueueItemId(track.id) === playback?.nextQueueItemId
-    )?.id ?? null;
-    queuePreloaderRef.current?.update(active ? getQueuePreloadWindow(
-      queueRecords,
-      currentRecord?.id ?? null,
-      playbackMode,
-      nextId,
-      shuffleBagRef.current
-    ) : []);
-  }, [active, queueRecords, currentRecord?.id, playbackMode, playback?.nextQueueItemId]);
-
-  useEffect(() => {
-    const refreshMetadata = (event?: Event) => {
-      const current = currentRecordRef.current;
-      if (!current?.fileHash) return;
-      const detail = (event as CustomEvent<{ fileHashes: string[]; kind: string }> | undefined)?.detail;
-      if (detail && (detail.kind !== "add" || !detail.fileHashes.includes(current.fileHash))) return;
-      void getCachedLibraryTrackSummary(current.fileHash).then((summary) => {
-        if (!summary || currentRecordRef.current?.id !== current.id) return;
-        const updated = {
-          ...currentRecordRef.current,
-          artworkUrl: summary.artworkUrl ?? current.artworkUrl,
-          lyrics: summary.lyrics ?? current.lyrics,
-          translatedLyrics: summary.translatedLyrics ?? current.translatedLyrics,
-          romanizedLyrics: summary.romanizedLyrics ?? current.romanizedLyrics,
-          loudness: summary.loudness ?? current.loudness
-        };
-        currentRecordRef.current = updated;
-        setCurrentRecord(updated);
-        updateQueueRecord(updated);
-      }).catch(() => undefined);
-    };
-    refreshMetadata();
-    window.addEventListener(providerPlaybackCacheChangedEvent, refreshMetadata);
-    return () => window.removeEventListener(providerPlaybackCacheChangedEvent, refreshMetadata);
-  }, [currentRecord?.id, updateQueueRecord]);
-
-  const addToQueue = useCallback((inputTrack: LocalPlaylistTrackRecord) => {
-    const track = mergeLocalTrackRecord(inputTrack, libraryRecords);
-    if (queueRef.current.some((candidate) => candidate.id === track.id)) {
-      return;
-    }
-
-    const nextQueue = [...queueRef.current, track];
-    queueRef.current = nextQueue;
-    setQueueRecords(nextQueue);
-
-    if (playbackSequenceKindRef.current === "queue") {
-      const currentId = currentRecordRef.current?.id;
-      playbackRecordsRef.current = nextQueue;
-      currentIndexRef.current = Math.max(
-        0,
-        nextQueue.findIndex((candidate) => candidate.id === currentId)
+      const played = await tryPlayAudioElement(
+        audio,
+        () => activeRef.current && requestId === playRequestRef.current
       );
-    } else if (
-      playbackSequenceKindRef.current === "direct" &&
-      currentRecordRef.current
-    ) {
-      playbackRecordsRef.current = [
-        currentRecordRef.current,
-        ...nextQueue.filter((candidate) => candidate.id !== currentRecordRef.current?.id)
-      ];
-      currentIndexRef.current = 0;
-    }
-    if (playbackMode === "shuffle") {
-      shuffleBagRef.current = synchronizeShuffleBagTrackIds(
-        shuffleBagRef.current,
-        playbackRecordsRef.current.map((item) => item.id),
-        currentRecordRef.current?.id ?? null,
-        [track.id]
+      if (!activeRef.current) {
+        audio.pause();
+        return;
+      }
+      if (requestId !== playRequestRef.current) return;
+      if (played) {
+        const startedAt = new Date(Date.now() - audio.currentTime * 1000).toISOString();
+        setPlayback(
+          createPlaybackSnapshot({
+            record: currentRecordRef.current ?? record,
+            status: "playing",
+            positionMs: audio.currentTime * 1000,
+            startedAt
+          })
+        );
+      } else {
+        setPlayback(
+          createPlaybackSnapshot({
+            record: currentRecordRef.current ?? record,
+            status: "paused",
+            positionMs: 0
+          })
+        );
+      }
+    },
+    [createPlaybackSnapshot, playbackMode, updateQueueRecord, volume]
+  );
+
+  const playTrack = useCallback(
+    async (track: LocalPlaylistTrackRecord) => {
+      if (!activeRef.current) throw new Error("请先退出房间，再播放个人歌曲。");
+      const existingIndex = queueRef.current.findIndex((candidate) => candidate.id === track.id);
+      if (existingIndex >= 0) {
+        const nextQueue = queueRef.current.map((item, idx) =>
+          idx === existingIndex ? track : item
+        );
+        queueRef.current = nextQueue;
+        setQueueRecords(nextQueue);
+        await playRecords(nextQueue, existingIndex, "queue", { throwOnError: true });
+        return;
+      }
+
+      const nextQueue = [...queueRef.current, track];
+      queueRef.current = nextQueue;
+      setQueueRecords(nextQueue);
+      if (playbackMode === "shuffle") {
+        shuffleBagRef.current = synchronizeShuffleBagTrackIds(
+          shuffleBagRef.current,
+          nextQueue.map((item) => item.id),
+          currentRecordRef.current?.id ?? null,
+          [track.id]
+        );
+      }
+      await playRecords(nextQueue, nextQueue.length - 1, "queue", { throwOnError: true });
+    },
+    [playbackMode, playRecords]
+  );
+
+  const playTracks = useCallback(
+    async (tracksToPlay: LocalPlaylistTrackRecord[], startIndex?: number) => {
+      if (!activeRef.current) throw new Error("请先退出房间，再播放个人歌曲。");
+      const uniqueTracks = tracksToPlay.filter(
+        (track, index, list) => list.findIndex((candidate) => candidate.id === track.id) === index
       );
-    }
-  }, [libraryRecords, playbackMode]);
+      if (uniqueTracks.length === 0) return;
+
+      queueRef.current = uniqueTracks;
+      setQueueRecords(uniqueTracks);
+      playedHistoryRef.current = [];
+
+      const selection = resolveBatchPlaySelection({
+        tracks: uniqueTracks,
+        playbackMode,
+        startIndex,
+        isPlayable: isTrackPlayable
+      });
+      shuffleBagRef.current = selection.shuffleBag;
+      if (selection.selectedIndex >= 0) {
+        await playRecords(uniqueTracks, selection.selectedIndex, "queue", { throwOnError: true });
+      }
+    },
+    [isTrackPlayable, playbackMode, playRecords]
+  );
+
+  const addToQueue = useCallback(
+    (track: LocalPlaylistTrackRecord) => {
+      if (queueRef.current.some((candidate) => candidate.id === track.id)) {
+        return;
+      }
+
+      const nextQueue = [...queueRef.current, track];
+      queueRef.current = nextQueue;
+      setQueueRecords(nextQueue);
+
+      if (playbackSequenceKindRef.current === "queue") {
+        const currentId = currentRecordRef.current?.id;
+        playbackRecordsRef.current = nextQueue;
+        currentIndexRef.current = Math.max(
+          0,
+          nextQueue.findIndex((candidate) => candidate.id === currentId)
+        );
+      } else if (playbackSequenceKindRef.current === "direct" && currentRecordRef.current) {
+        playbackRecordsRef.current = [
+          currentRecordRef.current,
+          ...nextQueue.filter((candidate) => candidate.id !== currentRecordRef.current?.id)
+        ];
+        currentIndexRef.current = 0;
+      }
+      if (playbackMode === "shuffle") {
+        shuffleBagRef.current = synchronizeShuffleBagTrackIds(
+          shuffleBagRef.current,
+          playbackRecordsRef.current.map((item) => item.id),
+          currentRecordRef.current?.id ?? null,
+          [track.id]
+        );
+      }
+    },
+    [playbackMode]
+  );
 
   const onPlay = useCallback(async () => {
     if (!activeRef.current) return;
@@ -614,9 +468,8 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     if (!audio) return;
 
     if (!record) {
-      const records = queueRef.current.length > 0
-        ? queueRef.current
-        : await refreshLibraryRecords().catch(() => libraryRecords);
+      const records = queueRef.current;
+      if (records.length === 0) return;
       const preferredQueueIndex = nextQueueItemIdRef.current
         ? records.findIndex(
             (track) => buildLocalQueueItemId(track.id) === nextQueueItemIdRef.current
@@ -624,7 +477,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         : -1;
       let startQueueIndex = preferredQueueIndex;
       if (startQueueIndex < 0) {
-        if (playbackMode === "shuffle" && records.length > 0) {
+        if (playbackMode === "shuffle") {
           const selection = takeNextShuffleTrack(records, shuffleBagRef.current, null, isTrackPlayable);
           shuffleBagRef.current = selection.bag;
           startQueueIndex = selection.track
@@ -635,76 +488,62 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         }
       }
       if (startQueueIndex >= 0) {
-        if (queueRef.current.length === 0) {
-          queueRef.current = records;
-          setQueueRecords(records);
-        }
         await playRecords(records, startQueueIndex, "queue");
       }
       return;
     }
 
     const requestId = ++playRequestRef.current;
-    void roomAudioOutput.playElement(audio, {
-      force: true,
-      isCurrent: () => activeRef.current && requestId === playRequestRef.current
-    })
-      .then((result) => {
-        if (!activeRef.current) {
-          audio.pause();
-          return;
-        }
-        if (!result.ok || requestId !== playRequestRef.current) return;
-        setPlayback(createPlaybackSnapshot({
-          record,
-          status: "playing",
-          positionMs: audio.currentTime * 1000,
-          startedAt: new Date(Date.now() - audio.currentTime * 1000).toISOString()
-        }));
-      });
-  }, [createPlaybackSnapshot, isTrackPlayable, libraryRecords, playbackMode, playRecords, refreshLibraryRecords]);
-
-  const onPause = useCallback((positionMs?: number) => {
-    playRequestRef.current += 1;
-    if (preparingTrackIdRef.current) {
-      playAbortRef.current?.abort();
-      preparingTrackIdRef.current = null;
+    const played = await tryPlayAudioElement(
+      audio,
+      () => activeRef.current && requestId === playRequestRef.current
+    );
+    if (!activeRef.current) {
+      audio.pause();
+      return;
     }
-    const record = currentRecordRef.current;
-    const audio = audioRef.current;
-    if (!record || !audio) return;
+    if (!played || requestId !== playRequestRef.current) return;
+    setPlayback(
+      createPlaybackSnapshot({
+        record,
+        status: "playing",
+        positionMs: audio.currentTime * 1000,
+        startedAt: new Date(Date.now() - audio.currentTime * 1000).toISOString()
+      })
+    );
+  }, [createPlaybackSnapshot, isTrackPlayable, playbackMode, playRecords]);
 
-    audio.pause();
-    const nextPositionMs = positionMs ?? audio.currentTime * 1000;
-    setProgressMs(nextPositionMs);
-    setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: nextPositionMs }));
-  }, [createPlaybackSnapshot]);
+  const onPause = useCallback(
+    (positionMs?: number) => {
+      playRequestRef.current += 1;
+      const record = currentRecordRef.current;
+      const audio = audioRef.current;
+      if (!record || !audio) return;
 
-  // Keep the source, position and queue alive while the room owns playback.
+      audio.pause();
+      const nextPositionMs = positionMs ?? audio.currentTime * 1000;
+      setProgressMs(nextPositionMs);
+      setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: nextPositionMs }));
+    },
+    [createPlaybackSnapshot]
+  );
+
+  // Pause personal playback when a room becomes active.
   useLayoutEffect(() => {
     if (active) return;
     playRequestRef.current += 1;
-    playAbortRef.current?.abort();
-    preparingTrackIdRef.current = null;
-    queuePreloaderRef.current?.update([]);
     setSeekDraft(null);
     onPause();
   }, [active, onPause]);
 
   const clearCurrentPlayback = useCallback(() => {
     playRequestRef.current += 1;
-    playAbortRef.current?.abort();
-    preparingTrackIdRef.current = null;
     nextQueueItemIdRef.current = null;
     const audio = audioRef.current;
     audio?.pause();
     if (audio) {
       audio.removeAttribute("src");
       audio.load();
-    }
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
     }
     mediaEpochRef.current += 1;
     playbackRecordsRef.current = [];
@@ -718,29 +557,31 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     setAudioDurationMs(0);
   }, []);
 
-  const onSeek = useCallback(async (positionMs: number) => {
-    if (!activeRef.current) return null;
-    const record = currentRecordRef.current;
-    const audio = audioRef.current;
-    if (!record || !audio) return null;
+  const onSeek = useCallback(
+    async (positionMs: number) => {
+      if (!activeRef.current) return null;
+      const record = currentRecordRef.current;
+      const audio = audioRef.current;
+      if (!record || !audio) return null;
 
-    const duration = audioDurationMs || record.durationMs;
-    const boundedPosition = duration > 0
-      ? Math.min(Math.max(0, positionMs), duration)
-      : Math.max(0, positionMs);
-    audio.currentTime = boundedPosition / 1000;
-    setProgressMs(boundedPosition);
-    const nextPlayback = createPlaybackSnapshot({
-      record,
-      status: audio.paused ? "paused" : "playing",
-      positionMs: boundedPosition,
-      startedAt: audio.paused
-        ? null
-        : new Date(Date.now() - boundedPosition).toISOString()
-    });
-    setPlayback(nextPlayback);
-    return nextPlayback;
-  }, [audioDurationMs, createPlaybackSnapshot]);
+      const duration = audioDurationMs || record.durationMs;
+      const boundedPosition =
+        duration > 0 ? Math.min(Math.max(0, positionMs), duration) : Math.max(0, positionMs);
+      audio.currentTime = boundedPosition / 1000;
+      setProgressMs(boundedPosition);
+      const nextPlayback = createPlaybackSnapshot({
+        record,
+        status: audio.paused ? "paused" : "playing",
+        positionMs: boundedPosition,
+        startedAt: audio.paused
+          ? null
+          : new Date(Date.now() - boundedPosition).toISOString()
+      });
+      setPlayback(nextPlayback);
+      return nextPlayback;
+    },
+    [audioDurationMs, createPlaybackSnapshot]
+  );
 
   const stopAtEnd = useCallback(() => {
     const record = currentRecordRef.current;
@@ -756,23 +597,28 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: durationMs }));
   }, [audioDurationMs, createPlaybackSnapshot]);
 
-  const findPlayableIndex = useCallback(async (startIndex: number, direction: 1 | -1) => {
-    const records = playbackRecordsRef.current;
-    if (records.length === 0) return -1;
-    if (records.length === 1) {
-      const candidate = records[0];
-      return candidate && (isTrackPlayable(candidate) || (await loadAudioFile(candidate).catch(() => null))) ? 0 : -1;
-    }
-
-    for (let offset = 1; offset <= records.length; offset += 1) {
-      const index = ((startIndex + direction * offset) % records.length + records.length) % records.length;
-      const candidate = records[index];
-      if (candidate && (isTrackPlayable(candidate) || (await loadAudioFile(candidate).catch(() => null)))) {
-        return index;
+  const findPlayableIndex = useCallback(
+    (startIndex: number, direction: 1 | -1) => {
+      const records = playbackRecordsRef.current;
+      if (records.length === 0) return -1;
+      if (records.length === 1) {
+        const candidate = records[0];
+        return candidate && isTrackPlayable(candidate) ? 0 : -1;
       }
-    }
-    return -1;
-  }, [isTrackPlayable, loadAudioFile]);
+
+      for (let offset = 1; offset <= records.length; offset += 1) {
+        const index =
+          (((startIndex + direction * offset) % records.length) + records.length) %
+          records.length;
+        const candidate = records[index];
+        if (candidate && isTrackPlayable(candidate)) {
+          return index;
+        }
+      }
+      return -1;
+    },
+    [isTrackPlayable]
+  );
 
   const onPrev = useCallback(() => {
     if (!activeRef.current) return;
@@ -795,16 +641,15 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         return;
       }
     }
-    void findPlayableIndex(currentIndexRef.current, -1).then((nextIndex) => {
-      if (nextIndex >= 0) {
-        void playRecords(
-          playbackRecordsRef.current,
-          nextIndex,
-          playbackSequenceKindRef.current,
-          { recordHistory: false }
-        );
-      }
-    });
+    const nextIndex = findPlayableIndex(currentIndexRef.current, -1);
+    if (nextIndex >= 0) {
+      void playRecords(
+        playbackRecordsRef.current,
+        nextIndex,
+        playbackSequenceKindRef.current,
+        { recordHistory: false }
+      );
+    }
   }, [findPlayableIndex, onSeek, playRecords, playbackMode]);
 
   const onNext = useCallback(async () => {
@@ -817,16 +662,15 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         (track) => buildLocalQueueItemId(track.id) === queuedNextId
       );
       const currentId = currentRecordRef.current?.id ?? null;
-      if (nextIndex >= 0 && records[nextIndex]?.id !== currentId) {
-        if (isTrackPlayable(records[nextIndex]!) || await loadAudioFile(records[nextIndex]!).catch(() => null)) {
-          await playRecords(records, nextIndex, playbackSequenceKindRef.current);
-          return;
-        }
+      if (nextIndex >= 0 && records[nextIndex]?.id !== currentId && isTrackPlayable(records[nextIndex]!)) {
+        await playRecords(records, nextIndex, playbackSequenceKindRef.current);
+        return;
       }
     }
 
     if (playbackMode === "shuffle") {
-      const currentTrackId = records[currentIndexRef.current]?.id ?? currentRecordRef.current?.id ?? null;
+      const currentTrackId =
+        records[currentIndexRef.current]?.id ?? currentRecordRef.current?.id ?? null;
       const selection = takeNextShuffleTrack(
         records,
         shuffleBagRef.current,
@@ -845,21 +689,25 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       return;
     }
 
-    void findPlayableIndex(currentIndexRef.current, 1).then((nextIndex) => {
-      if (nextIndex >= 0) {
-        void playRecords(
-          playbackRecordsRef.current,
-          nextIndex,
-          playbackSequenceKindRef.current
-        );
-      } else {
-        stopAtEnd();
-      }
-    });
-  }, [findPlayableIndex, isTrackPlayable, loadAudioFile, playbackMode, playRecords, stopAtEnd]);
+    const nextIndex = findPlayableIndex(currentIndexRef.current, 1);
+    if (nextIndex >= 0) {
+      void playRecords(
+        playbackRecordsRef.current,
+        nextIndex,
+        playbackSequenceKindRef.current
+      );
+    } else {
+      stopAtEnd();
+    }
+  }, [findPlayableIndex, isTrackPlayable, playbackMode, playRecords, stopAtEnd]);
 
   const onCyclePlaybackMode = useCallback(() => {
-    const nextMode = playbackMode === "sequence" ? "shuffle" : playbackMode === "shuffle" ? "single" : "sequence";
+    const nextMode =
+      playbackMode === "sequence"
+        ? "shuffle"
+        : playbackMode === "shuffle"
+          ? "single"
+          : "sequence";
     setPlaybackMode(nextMode);
     updateAppSettings({ playback: { localPlaybackMode: nextMode } });
   }, [playbackMode]);
@@ -872,17 +720,19 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         audio.currentTime = 0;
         setProgressMs(0);
         const requestId = ++playRequestRef.current;
-        void roomAudioOutput.playElement(audio, {
-          force: true,
-          isCurrent: () => activeRef.current && requestId === playRequestRef.current
-        }).then((result) => {
+        void tryPlayAudioElement(
+          audio,
+          () => activeRef.current && requestId === playRequestRef.current
+        ).then((ok) => {
           if (!activeRef.current || requestId !== playRequestRef.current) return;
-          setPlayback(createPlaybackSnapshot({
-            record,
-            status: result.ok ? "playing" : "paused",
-            positionMs: 0,
-            startedAt: result.ok ? new Date().toISOString() : null
-          }));
+          setPlayback(
+            createPlaybackSnapshot({
+              record,
+              status: ok ? "playing" : "paused",
+              positionMs: 0,
+              startedAt: ok ? new Date().toISOString() : null
+            })
+          );
         });
         return;
       }
@@ -900,11 +750,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     const audio = audioRef.current;
     if (!audio) return;
 
-    roomAudioOutput.applyVolume({
-      localAudio: audio,
-      volume,
-      loudnessGainDb
-    });
+    audio.volume = Math.max(0, Math.min(1, volume));
     const handleEnded = () => handleAudioEnded();
     const handleTimeUpdate = () => {
       if (Number.isFinite(audio.currentTime)) {
@@ -924,27 +770,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       audio.removeEventListener("timeupdate", handleTimeUpdate);
       audio.removeEventListener("durationchange", handleDurationChange);
     };
-  }, [currentRecord, handleAudioEnded, loudnessGainDb, volume]);
-
-  useEffect(() => {
-    const restoreAudioOutput = () => {
-      if (document.hidden || !activeRef.current) return;
-      void roomAudioOutput.restoreAfterBackground({
-        localAudio: audioRef.current,
-        volume,
-        loudnessGainDb
-      });
-    };
-
-    document.addEventListener("visibilitychange", restoreAudioOutput);
-    window.addEventListener("pageshow", restoreAudioOutput);
-    window.addEventListener("focus", restoreAudioOutput);
-    return () => {
-      document.removeEventListener("visibilitychange", restoreAudioOutput);
-      window.removeEventListener("pageshow", restoreAudioOutput);
-      window.removeEventListener("focus", restoreAudioOutput);
-    };
-  }, [loudnessGainDb, volume]);
+  }, [currentRecord, handleAudioEnded, volume]);
 
   const syncProgressFromAudio = useCallback(() => {
     const audio = audioRef.current;
@@ -962,10 +788,15 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     }
   }, []);
 
-  const onPlayQueueItem = useCallback(async (queueItemId: string) => {
-    const index = queueRef.current.findIndex((track) => buildLocalQueueItemId(track.id) === queueItemId);
-    if (index >= 0) await playRecords(queueRef.current, index, "queue");
-  }, [playRecords]);
+  const onPlayQueueItem = useCallback(
+    async (queueItemId: string) => {
+      const index = queueRef.current.findIndex(
+        (track) => buildLocalQueueItemId(track.id) === queueItemId
+      );
+      if (index >= 0) await playRecords(queueRef.current, index, "queue");
+    },
+    [playRecords]
+  );
 
   const onPlayNextQueueItem = useCallback(async (queueItemId: string) => {
     const index = queueRef.current.findIndex(
@@ -977,80 +808,80 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     if (index < 0 || queueItemId === currentQueueItemId) return;
 
     nextQueueItemIdRef.current = queueItemId;
-    setPlayback((current) => current
-      ? {
-          ...current,
-          nextQueueItemId: queueItemId,
-          playbackRevision: current.playbackRevision + 1
-        }
-      : current
-    );
-  }, []);
-
-  const onRemoveQueueItems = useCallback(async (queueItemIds: string[]) => {
-    if (queueItemIds.length === 0) return;
-    const removedSet = new Set(queueItemIds);
-    const previousQueue = queueRef.current;
-    const removedTracks = previousQueue.filter((track) =>
-      removedSet.has(buildLocalQueueItemId(track.id))
-    );
-    if (removedTracks.length === 0) return;
-
-    const removedTrackIds = new Set(removedTracks.map((track) => track.id));
-    if (preparingTrackIdRef.current && removedTrackIds.has(preparingTrackIdRef.current)) {
-      playRequestRef.current += 1;
-      playAbortRef.current?.abort();
-      preparingTrackIdRef.current = null;
-    }
-
-    let removedBeforeCurrent = 0;
-    const boundedCurrentIndex = Math.min(currentIndexRef.current, previousQueue.length);
-    for (let index = 0; index < boundedCurrentIndex; index += 1) {
-      if (removedTrackIds.has(previousQueue[index].id)) {
-        removedBeforeCurrent += 1;
-      }
-    }
-
-    const nextRecords = previousQueue.filter((track) => !removedTrackIds.has(track.id));
-    if (nextQueueItemIdRef.current && removedSet.has(nextQueueItemIdRef.current)) {
-      nextQueueItemIdRef.current = null;
-      setPlayback((current) => current
+    setPlayback((current) =>
+      current
         ? {
             ...current,
-            nextQueueItemId: null,
+            nextQueueItemId: queueItemId,
             playbackRevision: current.playbackRevision + 1
           }
         : current
+    );
+  }, []);
+
+  const onRemoveQueueItems = useCallback(
+    async (queueItemIds: string[]) => {
+      if (queueItemIds.length === 0) return;
+      const removedSet = new Set(queueItemIds);
+      const previousQueue = queueRef.current;
+      const removedTracks = previousQueue.filter((track) =>
+        removedSet.has(buildLocalQueueItemId(track.id))
       );
-    }
+      if (removedTracks.length === 0) return;
 
-    shuffleBagRef.current = shuffleBagRef.current.filter((trackId) => !removedTrackIds.has(trackId));
-    queueRef.current = nextRecords;
-    setQueueRecords(nextRecords);
+      const removedTrackIds = new Set(removedTracks.map((track) => track.id));
+      let removedBeforeCurrent = 0;
+      const boundedCurrentIndex = Math.min(currentIndexRef.current, previousQueue.length);
+      for (let index = 0; index < boundedCurrentIndex; index += 1) {
+        if (removedTrackIds.has(previousQueue[index].id)) {
+          removedBeforeCurrent += 1;
+        }
+      }
 
-    if (playbackSequenceKindRef.current === "queue") {
-      playbackRecordsRef.current = nextRecords;
-      currentIndexRef.current -= removedBeforeCurrent;
-    } else if (playbackSequenceKindRef.current === "direct" && currentRecordRef.current) {
-      playbackRecordsRef.current = [
-        currentRecordRef.current,
-        ...nextRecords.filter((track) => track.id !== currentRecordRef.current?.id)
-      ];
-      currentIndexRef.current = 0;
-    }
+      const nextRecords = previousQueue.filter((track) => !removedTrackIds.has(track.id));
+      if (nextQueueItemIdRef.current && removedSet.has(nextQueueItemIdRef.current)) {
+        nextQueueItemIdRef.current = null;
+        setPlayback((current) =>
+          current
+            ? {
+                ...current,
+                nextQueueItemId: null,
+                playbackRevision: current.playbackRevision + 1
+              }
+            : current
+        );
+      }
 
-    if (currentRecordRef.current && removedTrackIds.has(currentRecordRef.current.id)) {
-      onPause();
-    }
+      shuffleBagRef.current = shuffleBagRef.current.filter(
+        (trackId) => !removedTrackIds.has(trackId)
+      );
+      queueRef.current = nextRecords;
+      setQueueRecords(nextRecords);
 
-    for (const removedTrack of removedTracks) {
-      void releaseProviderTrackPlaybackCache(removedTrack.fileHash).catch(() => undefined);
-    }
-  }, [onPause]);
+      if (playbackSequenceKindRef.current === "queue") {
+        playbackRecordsRef.current = nextRecords;
+        currentIndexRef.current -= removedBeforeCurrent;
+      } else if (playbackSequenceKindRef.current === "direct" && currentRecordRef.current) {
+        playbackRecordsRef.current = [
+          currentRecordRef.current,
+          ...nextRecords.filter((track) => track.id !== currentRecordRef.current?.id)
+        ];
+        currentIndexRef.current = 0;
+      }
 
-  const onRemoveQueueItem = useCallback(async (queueItemId: string) => {
-    await onRemoveQueueItems([queueItemId]);
-  }, [onRemoveQueueItems]);
+      if (currentRecordRef.current && removedTrackIds.has(currentRecordRef.current.id)) {
+        onPause();
+      }
+    },
+    [onPause]
+  );
+
+  const onRemoveQueueItem = useCallback(
+    async (queueItemId: string) => {
+      await onRemoveQueueItems([queueItemId]);
+    },
+    [onRemoveQueueItems]
+  );
 
   useEffect(() => {
     if (!currentRecord) return;
@@ -1071,7 +902,10 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     setQueueRecords(nextRecords);
     if (playbackSequenceKindRef.current === "queue") {
       playbackRecordsRef.current = nextRecords;
-      currentIndexRef.current = Math.max(0, nextRecords.findIndex((track) => track.id === currentId));
+      currentIndexRef.current = Math.max(
+        0,
+        nextRecords.findIndex((track) => track.id === currentId)
+      );
     } else if (playbackSequenceKindRef.current === "direct" && currentRecordRef.current) {
       playbackRecordsRef.current = [
         currentRecordRef.current,
@@ -1082,94 +916,93 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   }, []);
 
   const currentTrack = useMemo(
-    () => currentRecord ? toTrackMeta(currentRecord) : null,
+    () => (currentRecord ? toTrackMeta(currentRecord) : null),
     [currentRecord]
   );
-  const tracks = useMemo(() => {
-    const records = [...libraryRecords, ...queueRecords].filter((track, index, list) =>
-      list.findIndex((candidate) => candidate.id === track.id) === index
-    );
-    return records.map(toTrackMeta);
-  }, [libraryRecords, queueRecords]);
+  const tracks = useMemo(() => queueRecords.map(toTrackMeta), [queueRecords]);
   const queue = useMemo(
-    () => queueRecords.map((track, position) => ({
-      id: buildLocalQueueItemId(track.id),
-      trackId: track.id,
-      requestedBy: "本地歌单",
-      requestedById: localQueueOwnerId,
-      source: "manual" as const,
-      sourceSeedTrackId: null,
-      position,
-      createdAt: track.createdAt
-    })),
+    () =>
+      queueRecords.map((track, position) => ({
+        id: buildLocalQueueItemId(track.id),
+        trackId: track.id,
+        requestedBy: "个人队列",
+        requestedById: localQueueOwnerId,
+        source: "manual" as const,
+        sourceSeedTrackId: null,
+        position,
+        createdAt: track.createdAt
+      })),
     [queueRecords]
   );
 
-  const value = useMemo<LocalPlayerContextValue>(() => ({
-    audioRef,
-    playback,
-    currentTrack,
-    seekDraft,
-    setSeekDraft,
-    audioDurationMs,
-    volume,
-    setVolume,
-    syncProgressFromAudio,
-    syncDurationFromAudio,
-    tracks,
-    queue,
-    currentQueueItemId: currentRecord && queueRecords.some((track) => track.id === currentRecord.id)
-      ? buildLocalQueueItemId(currentRecord.id)
-      : null,
-    canControlPlayback: active && Boolean(currentRecord || queueRecords.length > 0 || libraryRecords.length > 0),
-    canSeekPlayback: active && Boolean(currentRecord),
-    playbackMode,
-    isTrackPlayable,
-    addToQueue,
-    playTrack,
-    playTracks,
-    onPlay,
-    onPause,
-    onSeek,
-    onPrev,
-    onNext,
-    onCyclePlaybackMode,
-    onPlayQueueItem,
-    onPlayNextQueueItem,
-    onRemoveQueueItem,
-    onRemoveQueueItems,
-    onReorderQueue
-  }), [
-    active,
-    audioDurationMs,
-    currentRecord,
-    currentTrack,
-    addToQueue,
-    isTrackPlayable,
-    onCyclePlaybackMode,
-    onNext,
-    onPause,
-    onPlay,
-    onPlayQueueItem,
-    onPlayNextQueueItem,
-    onPrev,
-    onRemoveQueueItem,
-    onRemoveQueueItems,
-    onReorderQueue,
-    onSeek,
-    playTrack,
-    playTracks,
-    playback,
-    playbackMode,
-    queue,
-    seekDraft,
-    syncDurationFromAudio,
-    syncProgressFromAudio,
-    tracks,
-    volume,
-    queueRecords,
-    libraryRecords
-  ]);
+  const value = useMemo<LocalPlayerContextValue>(
+    () => ({
+      audioRef,
+      playback,
+      currentTrack,
+      seekDraft,
+      setSeekDraft,
+      audioDurationMs,
+      volume,
+      setVolume,
+      syncProgressFromAudio,
+      syncDurationFromAudio,
+      tracks,
+      queue,
+      currentQueueItemId:
+        currentRecord && queueRecords.some((track) => track.id === currentRecord.id)
+          ? buildLocalQueueItemId(currentRecord.id)
+          : null,
+      canControlPlayback: active && Boolean(currentRecord || queueRecords.length > 0),
+      canSeekPlayback: active && Boolean(currentRecord),
+      playbackMode,
+      isTrackPlayable,
+      addToQueue,
+      playTrack,
+      playTracks,
+      onPlay,
+      onPause,
+      onSeek,
+      onPrev,
+      onNext,
+      onCyclePlaybackMode,
+      onPlayQueueItem,
+      onPlayNextQueueItem,
+      onRemoveQueueItem,
+      onRemoveQueueItems,
+      onReorderQueue
+    }),
+    [
+      active,
+      audioDurationMs,
+      currentRecord,
+      currentTrack,
+      addToQueue,
+      isTrackPlayable,
+      onCyclePlaybackMode,
+      onNext,
+      onPause,
+      onPlay,
+      onPlayQueueItem,
+      onPlayNextQueueItem,
+      onPrev,
+      onRemoveQueueItem,
+      onRemoveQueueItems,
+      onReorderQueue,
+      onSeek,
+      playTrack,
+      playTracks,
+      playback,
+      playbackMode,
+      queue,
+      seekDraft,
+      syncDurationFromAudio,
+      syncProgressFromAudio,
+      tracks,
+      volume,
+      queueRecords
+    ]
+  );
 
   return (
     <LocalPlayerContext.Provider value={value}>
@@ -1180,7 +1013,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
           data-testid="personal-audio"
           loop={playbackMode === "single" && !playback?.nextQueueItemId}
           playsInline
-          crossOrigin="anonymous"
+          crossOrigin="use-credentials"
           onLoadedMetadata={() => {
             syncDurationFromAudio();
             syncProgressFromAudio();
@@ -1204,12 +1037,14 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
               audio.currentTime < 1
             ) {
               const currentMs = Math.round(audio.currentTime * 1000);
-              setPlayback(createPlaybackSnapshot({
-                record,
-                status: "playing",
-                positionMs: currentMs,
-                startedAt: new Date(Date.now() - currentMs).toISOString()
-              }));
+              setPlayback(
+                createPlaybackSnapshot({
+                  record,
+                  status: "playing",
+                  positionMs: currentMs,
+                  startedAt: new Date(Date.now() - currentMs).toISOString()
+                })
+              );
             }
           }}
         />
@@ -1230,4 +1065,3 @@ export function useLocalPlayer() {
 export function usePlayerProgressMs() {
   return useContext(LocalPlayerProgressContext);
 }
-

@@ -17,11 +17,6 @@ describe("optimistic playback seek", () => {
         status: "playing",
         currentTrackId: "track_1",
         currentQueueItemId: "queue_1",
-        playbackAssetId: "asset_1",
-        startAt: "2026-07-22T00:00:00.000Z",
-        sourceSessionId: "session_1",
-        sourcePeerId: "peer_1",
-        sourceTrackId: "track_1",
         positionMs: 10_000,
         startedAt: "2026-07-22T00:00:00.000Z",
         queueVersion: 1,
@@ -35,7 +30,6 @@ describe("optimistic playback seek", () => {
 
     expect(nextPlayback).toMatchObject({
       positionMs: 45_000,
-      startAt: null,
       startedAt: null,
       playbackRevision: 5
     });
@@ -49,11 +43,6 @@ describe("optimistic playback pause", () => {
         status: "playing",
         currentTrackId: "track_1",
         currentQueueItemId: "queue_1",
-        playbackAssetId: "asset_1",
-        startAt: "2026-08-11T00:00:00.000Z",
-        sourceSessionId: "session_1",
-        sourcePeerId: "peer_1",
-        sourceTrackId: "track_1",
         positionMs: 10_000,
         startedAt: "2026-08-11T00:00:00.000Z",
         queueVersion: 1,
@@ -68,7 +57,6 @@ describe("optimistic playback pause", () => {
     expect(nextPlayback).toMatchObject({
       status: "paused",
       positionMs: 60_000,
-      startAt: null,
       startedAt: null,
       playbackRevision: 5
     });
@@ -132,7 +120,6 @@ describe("playback mutation conflict retry", () => {
       currentTrackId: "track_1",
       currentQueueItemId: "queue_1",
       status: "playing" as const,
-      startAt: "2026-07-22T00:00:00.000Z",
       startedAt: "2026-07-22T00:00:00.000Z"
     };
 
@@ -141,7 +128,6 @@ describe("playback mutation conflict retry", () => {
         expectedTarget,
         {
           ...expectedTarget,
-          startAt: "2026-07-22T00:03:00.000Z",
           startedAt: "2026-07-22T00:03:00.000Z"
         },
         { requireSameTimelineAnchor: true }
@@ -173,12 +159,7 @@ describe("playback mutation conflict retry", () => {
       status: "playing" as const,
       currentTrackId: "track_1",
       currentQueueItemId: "queue_1",
-      playbackAssetId: "asset_1",
-      startAt: "2026-07-22T00:00:00.000Z",
       startedAt: "2026-07-22T00:00:00.000Z",
-      sourceSessionId: "session_1",
-      sourcePeerId: "peer_1",
-      sourceTrackId: "track_1",
       positionMs: 0,
       queueVersion: 1,
       playbackRevision: 4,
@@ -197,7 +178,6 @@ describe("playback mutation conflict retry", () => {
     expect(
       hasPlaybackTimelineAdvanced(previous, {
         ...previous,
-        startAt: "2026-07-22T00:03:00.000Z",
         startedAt: "2026-07-22T00:03:00.000Z",
         playbackRevision: 5
       })
@@ -287,12 +267,7 @@ describe("resolvePlaybackMutationPreflight", () => {
     status: "playing" as const,
     currentTrackId: "track_1",
     currentQueueItemId: "queue_1",
-    playbackAssetId: "asset_1",
-    startAt: "2026-07-22T00:00:00.000Z",
     startedAt: "2026-07-22T00:00:00.000Z",
-    sourceSessionId: "session_1",
-    sourcePeerId: "peer_1",
-    sourceTrackId: "track_1",
     positionMs: 0,
     queueVersion: 1,
     playbackRevision: 10,
@@ -346,7 +321,6 @@ describe("resolvePlaybackMutationPreflight", () => {
         expectedVersion: 10,
         latestPlayback: {
           ...basePlayback,
-          startAt: "2026-07-22T00:03:00.000Z",
           startedAt: "2026-07-22T00:03:00.000Z",
           playbackRevision: 11
         },
@@ -377,7 +351,6 @@ describe("resolvePlaybackMutationPreflight", () => {
         latestPlayback: {
           ...basePlayback,
           status: "paused",
-          startAt: null,
           startedAt: null,
           playbackRevision: 502
         },

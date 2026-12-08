@@ -20,7 +20,6 @@ type PrismaDelegateName =
   | "roomChatMessage"
   | "operationalIncident"
   | "roomTombstone"
-  | "roomTrackDeletion"
   | "systemAnnouncement"
   | "neteaseAccount"
   | "qqMusicAccount"
@@ -57,7 +56,6 @@ const PARENT_TABLES: readonly TableSpec[] = [
     nullableJsonFields: ["details"]
   },
   { key: "roomTombstones", model: "roomTombstone", dateFields: ["createdAt", "expiresAt"] },
-  { key: "roomTrackDeletions", model: "roomTrackDeletion", dateFields: ["deletedAt", "expiresAt"] },
   { key: "systemAnnouncements", model: "systemAnnouncement", dateFields: ["createdAt", "updatedAt"] }
 ];
 

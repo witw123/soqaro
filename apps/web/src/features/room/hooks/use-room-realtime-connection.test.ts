@@ -30,9 +30,6 @@ function createPlayback(overrides: Partial<PlaybackSnapshot> = {}): PlaybackSnap
     status: "paused",
     currentTrackId: null,
     currentQueueItemId: null,
-    sourceSessionId: null,
-    sourcePeerId: null,
-    sourceTrackId: null,
     positionMs: 0,
     startedAt: null,
     queueVersion: 1,
@@ -94,16 +91,11 @@ describe("buildRoomSubscribePayload", () => {
     expect(
       buildRoomSubscribePayload({
         roomId: "room_1",
-        peerId: "peer_1",
         sessionId: "user_1"
       })
-    ).toEqual({
+    ).toMatchObject({
       roomId: "room_1",
-      peerId: "peer_1",
-      sessionId: "user_1",
-      protocolVersion: 4,
-      capabilities: ["webrtc-opus-v1"],
-      buildId: "0.3.1"
+      sessionId: "user_1"
     });
   });
 });
@@ -180,13 +172,10 @@ describe("shouldResyncSnapshotForPlaybackPatch", () => {
               album: null,
               durationMs: 120_000,
               bitrate: 320_000,
-              fileHash: "hash_live",
-              mimeType: "audio/flac",
-              codec: "flac",
-              sizeBytes: 1024,
               artworkUrl: null,
               ownerNickname: "Host",
-              sourceType: "local_upload"
+              sourceType: "netease",
+              sourceRef: { provider: "netease", trackId: "12345" }
             }
           ]
         }),
@@ -224,13 +213,10 @@ describe("resolveRoomRealtimeSnapshotInputs", () => {
           album: null,
           durationMs: 120_000,
           bitrate: 320_000,
-          fileHash: "hash_1",
-          mimeType: "audio/flac",
-          codec: "flac",
-          sizeBytes: 1024,
           artworkUrl: null,
           ownerNickname: "Host",
-          sourceType: "local_upload"
+          sourceType: "netease",
+          sourceRef: { provider: "netease", trackId: "12345" }
         }
       ]
     });
@@ -240,7 +226,6 @@ describe("resolveRoomRealtimeSnapshotInputs", () => {
         nickname: "Listener",
         role: "member",
         joinedAt: "2026-01-01T00:00:00.000Z",
-        peerId: "peer_1",
         presenceState: "online"
       }
     ];
@@ -273,16 +258,14 @@ describe("resolvePresenceRepairAction", () => {
       resolvePresenceRepairAction({
         snapshotRoomId: "room_1",
         activeSessionId: "user_1",
-        peerId: "peer_1",
         hasLocalMemberPresence: true,
-        localMemberPeerId: "old_peer",
         localMemberPresenceState: "offline",
         snapshotPresenceRevision: 7,
         previousRepairKey: null,
         socketConnected: true
       })
     ).toEqual({
-      nextRepairKey: "room_1|7|old_peer|offline|peer_1",
+      nextRepairKey: "room_1|7|offline",
       shouldEmitPresence: true,
       shouldRequestResync: true,
       shouldStartHeartbeat: true
@@ -294,16 +277,14 @@ describe("resolvePresenceRepairAction", () => {
       resolvePresenceRepairAction({
         snapshotRoomId: "room_1",
         activeSessionId: "user_1",
-        peerId: "peer_1",
         hasLocalMemberPresence: true,
-        localMemberPeerId: "old_peer",
         localMemberPresenceState: "offline",
         snapshotPresenceRevision: 7,
-        previousRepairKey: "room_1|7|old_peer|offline|peer_1",
+        previousRepairKey: "room_1|7|offline",
         socketConnected: true
       })
     ).toEqual({
-      nextRepairKey: "room_1|7|old_peer|offline|peer_1",
+      nextRepairKey: "room_1|7|offline",
       shouldEmitPresence: false,
       shouldRequestResync: false,
       shouldStartHeartbeat: false
@@ -313,12 +294,10 @@ describe("resolvePresenceRepairAction", () => {
       resolvePresenceRepairAction({
         snapshotRoomId: "room_1",
         activeSessionId: "user_1",
-        peerId: "peer_1",
         hasLocalMemberPresence: true,
-        localMemberPeerId: "peer_1",
         localMemberPresenceState: "online",
         snapshotPresenceRevision: 8,
-        previousRepairKey: "room_1|7|old_peer|offline|peer_1",
+        previousRepairKey: "room_1|7|offline",
         socketConnected: true
       })
     ).toEqual({
@@ -452,8 +431,7 @@ describe("isSoloRoomPlaybackOverdue", () => {
         status: "playing",
         currentTrackId: "track_1",
         positionMs: 0,
-        startedAt: "2026-07-22T00:00:00.000Z",
-        startAt: "2026-07-22T00:00:00.000Z"
+        startedAt: "2026-07-22T00:00:00.000Z"
       }
     });
 

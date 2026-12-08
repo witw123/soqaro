@@ -3,11 +3,14 @@
 /* eslint-disable @next/next/no-img-element */
 import React, { useEffect, useState } from "react";
 import type { Playlist } from "@soqaro/shared";
-import type { LocalPlaylistRecord, LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist";
-import { toProviderTrackRecord } from "@/features/playlist/local-playlist";
+import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
+import { toProviderTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 
-export type NetworkPlaylistSource = { provider: "netease" | "qqmusic" | "bilibili"; playlistId: string };
+export type NetworkPlaylistSource = {
+  provider: "netease" | "qqmusic" | "bilibili";
+  playlistId: string;
+};
 
 export function Artwork({
   artworkUrl,
@@ -41,10 +44,11 @@ export function Artwork({
   return (
     <div
       aria-label={`${title} 封面`}
-      className={`${sizeClass} flex shrink-0 items-center justify-center overflow-hidden border border-surface-border bg-surface text-lg font-bold text-foreground-muted`}
+      className={`${sizeClass} flex shrink-0 items-center justify-center overflow-hidden border-[0.5px] border-surface-border bg-surface text-lg font-bold text-foreground-muted`}
     >
       {activeArtworkUrl ? (
-        <img loading="lazy"
+        <img
+          loading="lazy"
           alt=""
           className="h-full w-full object-cover"
           decoding="async"
@@ -59,23 +63,14 @@ export function Artwork({
   );
 }
 
-export function getTrackArtworkUrls(tracks: readonly Pick<LocalPlaylistTrackRecord, "artworkUrl">[]) {
+export function getTrackArtworkUrls(
+  tracks: readonly Pick<LocalPlaylistTrackRecord, "artworkUrl">[]
+) {
   return uniqueArtworkUrls(tracks.map((track) => track.artworkUrl));
 }
 
-export function getPlaylistArtworkCandidates(
-  playlist: Playlist,
-  roomTrackIndex: ReadonlyMap<string, LocalPlaylistTrackRecord>,
-  localTracks: readonly LocalPlaylistTrackRecord[] = []
-) {
-  const localTrackIndex = new Map(localTracks.map((track) => [track.id, track]));
-  return uniqueArtworkUrls([
-    playlist.coverUrl,
-    ...playlist.trackIds.flatMap((trackId) => [
-      roomTrackIndex.get(trackId)?.artworkUrl,
-      localTrackIndex.get(trackId)?.artworkUrl
-    ])
-  ]);
+export function getPlaylistArtworkCandidates(playlist: Playlist) {
+  return uniqueArtworkUrls([playlist.coverUrl]);
 }
 
 export function uniqueArtworkUrls(urls: readonly (string | null | undefined)[]) {
@@ -100,16 +95,6 @@ export function getNetworkPlaylistSource(playlist: Playlist): NetworkPlaylistSou
   return playlistId ? { provider, playlistId } : null;
 }
 
-export function tracksForLocalPlaylist(
-  playlist: LocalPlaylistRecord,
-  tracks: LocalPlaylistTrackRecord[]
-) {
-  const trackMap = new Map(tracks.map((track) => [track.id, track]));
-  return playlist.trackIds
-    .map((trackId) => trackMap.get(trackId))
-    .filter((track): track is LocalPlaylistTrackRecord => Boolean(track));
-}
-
 export async function resolveProviderArtwork(
   track: LocalPlaylistTrackRecord,
   provider: "netease" | "qqmusic"
@@ -120,7 +105,7 @@ export async function resolveProviderArtwork(
       provider === "netease"
         ? await soqaroApi.getNeteaseTrack(track.providerTrackId)
         : await soqaroApi.getQqMusicTrack(track.providerTrackId);
-    return toProviderTrackRecord(providerTrack, track);
+    return toProviderTrackRecord(providerTrack);
   } catch {
     return track;
   }

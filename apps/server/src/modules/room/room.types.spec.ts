@@ -16,9 +16,6 @@ describe("room.types persistence helpers", () => {
           status: "paused",
           currentTrackId: null,
           currentQueueItemId: null,
-          sourceSessionId: "host_1",
-          sourcePeerId: null,
-          sourceTrackId: null,
           positionMs: 0,
           startedAt: null,
           queueVersion: 3,
@@ -46,9 +43,6 @@ describe("room.types persistence helpers", () => {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        sourceSessionId: "host_1",
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 2,
@@ -68,160 +62,6 @@ describe("room.types persistence helpers", () => {
     expect(record.room.playback.playbackRevision).toBe(2);
   });
 
-  it("upgrades rooms created before room types and queue sources existed", () => {
-    const record = deserializeRoomRecord({
-      id: "room_before_types",
-      hostId: "host_1",
-      joinCode: "ABC123",
-      visibility: "public",
-      playback: {
-        status: "paused",
-        currentTrackId: null,
-        currentQueueItemId: null,
-        sourceSessionId: "host_1",
-        sourcePeerId: null,
-        sourceTrackId: null,
-        positionMs: 0,
-        startedAt: null,
-        queueVersion: 1,
-        playbackRevision: 1,
-        mediaEpoch: 0
-      },
-      members: [],
-      tracks: [{
-        id: "track_legacy",
-        title: "Legacy track",
-        artist: "Artist",
-        album: null,
-        durationMs: 120_000,
-        bitrate: null,
-        sizeBytes: null,
-        codec: null,
-        mimeType: null,
-        fileHash: "a".repeat(64),
-        artworkUrl: null,
-        ownerSessionId: "host_1",
-        ownerNickname: "Host",
-        sourceType: "local_upload"
-      }],
-      queue: [{
-        id: "queue_legacy",
-        trackId: "track_legacy",
-        requestedBy: "Host",
-        requestedById: "host_1",
-        position: 0,
-        createdAt: "2026-01-01T00:00:00.000Z"
-      }]
-    } satisfies PersistedRoomRecord);
-
-    expect(record.room.roomType).toBe("interactive");
-    expect(record.room.radioAutopilot).toEqual({
-      enabled: false
-    });
-    expect(record.queue).toEqual([
-      expect.objectContaining({ source: "manual", sourceSeedTrackId: null })
-    ]);
-  });
-
-  it("upgrades legacy Redis room records to interactive rooms", () => {
-    const record = normalizeRoomRecord({
-      room: {
-        id: "room_cached_before_types",
-        hostId: "host_1",
-        joinCode: "ABC123",
-        visibility: "public",
-        members: [],
-        playback: {
-          status: "paused",
-          currentTrackId: null,
-          currentQueueItemId: null,
-          sourceSessionId: "host_1",
-          sourcePeerId: null,
-          sourceTrackId: null,
-          positionMs: 0,
-          startedAt: null,
-          queueVersion: 1,
-          playbackRevision: 1,
-          mediaEpoch: 0
-        }
-      },
-      tracks: [],
-      queue: []
-    });
-
-    expect(record?.room.roomType).toBe("interactive");
-    expect(record?.room.radioAutopilot.enabled).toBe(false);
-  });
-
-  it("keeps old radio and request rooms readable after recommendation seeds were removed", () => {
-    const legacyAutopilot = {
-      enabled: true,
-      seedTrackId: "track_seed",
-      seedProvider: "netease",
-      seedProviderTrackId: "provider_track_seed"
-    };
-    const radioRecord = deserializeRoomRecord({
-      id: "room_legacy_radio",
-      hostId: "host_1",
-      joinCode: "RADIO1",
-      visibility: "public",
-      roomType: "radio",
-      playback: {
-        status: "paused",
-        currentTrackId: null,
-        currentQueueItemId: null,
-        sourceSessionId: "host_1",
-        sourcePeerId: null,
-        sourceTrackId: null,
-        positionMs: 0,
-        startedAt: null,
-        queueVersion: 1,
-        playbackRevision: 1,
-        mediaEpoch: 0,
-        radioAutopilot: legacyAutopilot
-      },
-      members: [],
-      tracks: [],
-      queue: []
-    } satisfies PersistedRoomRecord);
-    const requestRecord = normalizeRoomRecord({
-      room: {
-        id: "room_legacy_request",
-        hostId: "host_1",
-        joinCode: "REQUEST1",
-        visibility: "public",
-        roomType: "request",
-        radioAutopilot: legacyAutopilot,
-        requests: [],
-        members: [],
-        playback: {
-          status: "paused",
-          currentTrackId: null,
-          currentQueueItemId: null,
-          sourceSessionId: "host_1",
-          sourcePeerId: null,
-          sourceTrackId: null,
-          positionMs: 0,
-          startedAt: null,
-          queueVersion: 1,
-          playbackRevision: 1,
-          mediaEpoch: 0
-        }
-      },
-      tracks: [],
-      queue: []
-    });
-
-    expect(radioRecord.room).toMatchObject({
-      roomType: "radio",
-      radioAutopilot: { enabled: true }
-    });
-    expect(requestRecord?.room).toMatchObject({
-      roomType: "request",
-      radioAutopilot: { enabled: true }
-    });
-  });
-
   it("restores room and member permissions from the persisted playback payload", () => {
     const record = deserializeRoomRecord({
       id: "room_permissions",
@@ -233,9 +73,6 @@ describe("room.types persistence helpers", () => {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        sourceSessionId: "host_1",
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 1,
@@ -277,7 +114,6 @@ describe("room.types persistence helpers", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-01-01T00:00:00.000Z",
-            peerId: null,
             presenceState: "offline"
           },
           {
@@ -285,7 +121,6 @@ describe("room.types persistence helpers", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-01-01T00:01:00.000Z",
-            peerId: null,
             presenceState: "offline",
             permissions: { library: true, queue: true, player: true }
           }
@@ -296,9 +131,6 @@ describe("room.types persistence helpers", () => {
           status: "paused",
           currentTrackId: null,
           currentQueueItemId: null,
-          sourceSessionId: "host_1",
-          sourcePeerId: null,
-          sourceTrackId: null,
           positionMs: 0,
           startedAt: null,
           queueVersion: 1,
@@ -325,9 +157,6 @@ describe("room.types persistence helpers", () => {
       status: "paused" as const,
       currentTrackId: "track_3",
       currentQueueItemId: "queue_3",
-      sourceSessionId: "host_1",
-      sourcePeerId: null,
-      sourceTrackId: "track_3",
       positionMs: 0,
       startedAt: null,
       queueVersion: 3,
@@ -357,9 +186,9 @@ describe("room.types persistence helpers", () => {
     expect(record.room.playback.shuffleBagTrackIds).toEqual(["track_1", "track_2"]);
   });
 
-  it("keeps legacy rooms visible when their playback asset profile is obsolete", () => {
+  it("drops obsolete local_upload tracks while keeping provider tracks readable", () => {
     const record = deserializeRoomRecord({
-      id: "room_legacy",
+      id: "room_mixed",
       hostId: "host_1",
       joinCode: "ABC123",
       visibility: "public",
@@ -368,9 +197,6 @@ describe("room.types persistence helpers", () => {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        sourceSessionId: "host_1",
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 1,
@@ -379,53 +205,47 @@ describe("room.types persistence helpers", () => {
         radioAutopilot: { enabled: false }
       },
       members: [],
-      tracks: [{
-        id: "track_legacy",
-        title: "Legacy track",
-        artist: "Artist",
-        album: null,
-        durationMs: 120_000,
-        bitrate: 192_000,
-        sizeBytes: 1_000,
-        codec: "mp3",
-        mimeType: "audio/mpeg",
-        fileHash: "a".repeat(64),
-        artworkUrl: null,
-        ownerSessionId: "host_1",
-        ownerNickname: "Host",
-        sourceType: "local_upload",
-        playbackAsset: {
-          kind: "playback",
-          assetId: "b".repeat(64),
-          profileId: "opus-music-v2",
-          codec: "opus",
-          container: "audio/ogg",
-          sampleRate: 48_000,
-          channels: 2,
-          bitrate: 192_000,
+      tracks: [
+        {
+          id: "track_legacy_local",
+          title: "Legacy Local",
+          artist: "Artist",
+          album: null,
           durationMs: 120_000,
-          segmentDurationMs: 2_000,
-          seekPrerollMs: 80,
-          unitCount: 60,
-          merkleRoot: "c".repeat(64),
-          encoder: { name: "@audio/opus-encode", version: "2.0.0" }
+          artworkUrl: null,
+          ownerSessionId: "host_1",
+          ownerNickname: "Host",
+          sourceType: "local_upload"
+        },
+        {
+          id: "track_netease",
+          title: "Provider Song",
+          artist: "Artist",
+          album: null,
+          durationMs: 120_000,
+          artworkUrl: null,
+          ownerSessionId: "host_1",
+          ownerNickname: "Host",
+          sourceType: "netease",
+          sourceRef: { provider: "netease", trackId: "12345" }
         }
-      }],
-      queue: [{
-        id: "queue_legacy",
-        trackId: "track_legacy",
-        requestedBy: "Host",
-        requestedById: "host_1",
-        source: "manual",
-        sourceSeedTrackId: null,
-        position: 0,
-        createdAt: "2026-01-01T00:00:00.000Z"
-      }]
+      ],
+      queue: [
+        {
+          id: "queue_1",
+          trackId: "track_netease",
+          requestedBy: "Host",
+          requestedById: "host_1",
+          source: "manual",
+          sourceSeedTrackId: null,
+          position: 0,
+          createdAt: "2026-01-01T00:00:00.000Z"
+        }
+      ]
     } satisfies PersistedRoomRecord);
 
-    expect(record.room.id).toBe("room_legacy");
     expect(record.tracks).toHaveLength(1);
-    expect(record.tracks[0]?.playbackAsset).toBeUndefined();
+    expect(record.tracks[0]?.id).toBe("track_netease");
     expect(record.queue).toHaveLength(1);
   });
 });

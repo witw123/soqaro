@@ -64,7 +64,6 @@ describe("soqaro-ui helpers", () => {
           nickname: "Host",
           role: "host",
           joinedAt: new Date().toISOString(),
-          peerId: null,
           presenceState: "online"
         },
         {
@@ -72,7 +71,6 @@ describe("soqaro-ui helpers", () => {
           nickname: "Member",
           role: "member",
           joinedAt: new Date().toISOString(),
-          peerId: null,
           presenceState: "offline"
         }
       ])
@@ -87,7 +85,6 @@ describe("soqaro-ui helpers", () => {
           nickname: "Host",
           role: "host",
           joinedAt: new Date().toISOString(),
-          peerId: "peer-host",
           presenceState: "online"
         },
         {
@@ -95,7 +92,6 @@ describe("soqaro-ui helpers", () => {
           nickname: "Member",
           role: "member",
           joinedAt: new Date().toISOString(),
-          peerId: null,
           presenceState: "reconnecting"
         }
       ])
@@ -109,7 +105,6 @@ describe("soqaro-ui helpers", () => {
         nickname: "Member",
         role: "member" as const,
         joinedAt: new Date().toISOString(),
-        peerId: null,
         presenceState: "offline" as const
       },
       {
@@ -117,7 +112,6 @@ describe("soqaro-ui helpers", () => {
         nickname: "Member",
         role: "member" as const,
         joinedAt: new Date().toISOString(),
-        peerId: "peer-member",
         presenceState: "online" as const
       }
     ];
@@ -144,7 +138,6 @@ describe("soqaro-ui helpers", () => {
         nickname: "Host",
         role: "host" as const,
         joinedAt: "2026-04-04T00:00:00.000Z",
-        peerId: "peer-host",
         presenceState: "online" as const
       },
       {
@@ -152,7 +145,6 @@ describe("soqaro-ui helpers", () => {
         nickname: "Member",
         role: "member" as const,
         joinedAt: "2026-04-04T00:01:00.000Z",
-        peerId: null,
         presenceState: "offline" as const
       }
     ];
@@ -160,7 +152,6 @@ describe("soqaro-ui helpers", () => {
       currentMembers[0],
       {
         ...currentMembers[1],
-        peerId: "peer-member",
         presenceState: "online" as const
       }
     ];
@@ -606,9 +597,6 @@ describe("soqaro-ui helpers", () => {
       status: "playing" as const,
       currentTrackId: "track_1",
       currentQueueItemId: "queue_1",
-      sourceSessionId: "host_1",
-      sourcePeerId: "peer_host",
-      sourceTrackId: "track_1",
       positionMs: 12_000,
       startedAt: "2026-04-03T12:00:00.000Z",
       queueVersion: 5,
@@ -621,7 +609,7 @@ describe("soqaro-ui helpers", () => {
     expect(
       shouldReplacePlaybackSnapshot(current, {
         ...current,
-        sourcePeerId: "peer_host_reconnected"
+        positionMs: 15_000
       })
     ).toBe(true);
     expect(
@@ -638,11 +626,7 @@ describe("soqaro-ui helpers", () => {
       status: "playing" as const,
       currentTrackId: "track_1",
       currentQueueItemId: "queue_1",
-      sourceSessionId: "host_1",
-      sourcePeerId: "peer_host",
-      sourceTrackId: "track_1",
       positionMs: 45_000,
-      startAt: null,
       startedAt: null,
       queueVersion: 5,
       playbackRevision: 6,
@@ -650,7 +634,6 @@ describe("soqaro-ui helpers", () => {
     };
     const confirmed = {
       ...pending,
-      startAt: "2026-07-22T00:00:01.000Z",
       startedAt: "2026-07-22T00:00:01.000Z"
     };
 
@@ -662,9 +645,6 @@ describe("soqaro-ui helpers", () => {
       status: "playing" as const,
       currentTrackId: "track_1",
       currentQueueItemId: "queue_1",
-      sourceSessionId: "host_1",
-      sourcePeerId: "peer_host",
-      sourceTrackId: "track_1",
       positionMs: 12_000,
       startedAt: "2026-04-03T12:00:00.000Z",
       queueVersion: 9,

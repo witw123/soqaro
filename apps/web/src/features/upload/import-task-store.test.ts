@@ -81,18 +81,18 @@ describe("importTaskStore", () => {
 
   it("finishes task, keeps visible during cooldown, and cleans up after timer", () => {
     const taskId = importTaskStore.startTask({
-      type: "local_files",
-      title: "导入本地音频",
+      type: "provider_track",
+      title: "导入单曲",
       totalCount: 1,
-      itemKeys: ["file-hash-1"]
+      itemKeys: ["netease:1001"]
     });
 
-    expect(importTaskStore.isItemImporting("file-hash-1")).toBe(true);
+    expect(importTaskStore.isItemImporting("netease:1001")).toBe(true);
 
     importTaskStore.finishTask(taskId);
 
     // Item key index is cleared so UI buttons can be re-enabled
-    expect(importTaskStore.isItemImporting("file-hash-1")).toBe(false);
+    expect(importTaskStore.isItemImporting("netease:1001")).toBe(false);
 
     // Still in visible tasks for feedback
     let visible = importTaskStore.getVisibleTasks();

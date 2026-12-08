@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { resolveProviderTrackSource } from "./provider-track-identity";
 
 describe("provider track identity", () => {
-  it("keeps provider identity when a legacy room record says local_upload", () => {
+  it("resolves provider identity when sourceType matches sourceRef.provider", () => {
     expect(resolveProviderTrackSource({
-      sourceType: "local_upload",
+      sourceType: "netease",
       sourceRef: { provider: "netease", trackId: "123" }
     })).toEqual({ provider: "netease", trackId: "123" });
   });
@@ -16,4 +16,3 @@ describe("provider track identity", () => {
     })).toBeNull();
   });
 });
-

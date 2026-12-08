@@ -2,14 +2,9 @@
 export const roomSnapshotMissingChannel = "soqaro:room-snapshot-missing";
 export const roomDeletedChannel = "soqaro:room-deleted";
 export const roomPlaybackPatchChannel = "soqaro:room-playback-patch";
-export const roomPlaybackReadinessChannel = "soqaro:room-playback-readiness";
 export const roomQueuePatchChannel = "soqaro:room-queue-patch";
 export const roomPresencePatchChannel = "soqaro:room-presence-patch";
 export const roomLibraryPatchChannel = "soqaro:room-library-patch";
-export const roomTrackDeletedChannel = "soqaro:room-track-deleted";
-export const roomTrackAssetReadyChannel = "soqaro:room-track-asset-ready";
-export const roomTrackAssetUnavailableChannel = "soqaro:room-track-asset-unavailable";
 export const roomMemberRemovedChannel = "soqaro:room-member-removed";
 export const roomChatDeletedChannel = "soqaro:room-chat-deleted";
-export const peerSignalChannel = "soqaro:peer-signal";
 export const sessionReplacementChannel = "soqaro:session-replacement";

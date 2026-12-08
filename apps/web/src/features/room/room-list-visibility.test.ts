@@ -24,6 +24,7 @@ function createRoomDirectoryItem(input: {
       directoryPendingRequestCount: 0,
       directoryBroadcastState: null,
       directoryNowPlaying: null,
+      directoryRequiredProviders: [],
       playbackStatus: "paused"
     }
   };

@@ -1,11 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-type CounterName =
-  | "realtimeFailures"
-  | "playbackConflicts"
-  | "iceFailures"
-  | "diagnosticsReports"
-  | "diagnosticsRateLimited";
+type CounterName = "realtimeFailures" | "playbackConflicts";
 
 @Injectable()
 export class MetricsService {
@@ -13,10 +8,7 @@ export class MetricsService {
   private readonly roomSockets = new Map<string, Set<string>>();
   private readonly counters: Record<CounterName, number> = {
     realtimeFailures: 0,
-    playbackConflicts: 0,
-    iceFailures: 0,
-    diagnosticsReports: 0,
-    diagnosticsRateLimited: 0
+    playbackConflicts: 0
   };
 
   bindRealtimeSocket(socketId: string, roomId: string) {
@@ -61,13 +53,6 @@ export class MetricsService {
     this.counters.playbackConflicts += 1;
   }
 
-  incrementIceFailure() {
-    this.counters.iceFailures += 1;
-  }
-
-  incrementDiagnosticsReport() { this.counters.diagnosticsReports += 1; }
-  incrementDiagnosticsRateLimited() { this.counters.diagnosticsRateLimited += 1; }
-
   snapshot() {
     return {
       wsConnections: this.socketRooms.size,
@@ -94,24 +79,13 @@ export class MetricsService {
       "# HELP soqaro_playback_conflicts_total Playback control requests rejected due to version conflicts.",
       "# TYPE soqaro_playback_conflicts_total counter",
       `soqaro_playback_conflicts_total ${snapshot.playbackConflicts}`,
-      "# HELP soqaro_ice_failures_total ICE config requests that failed before returning usable ICE servers.",
-      "# TYPE soqaro_ice_failures_total counter",
-      `soqaro_ice_failures_total ${snapshot.iceFailures}`,
       "# HELP soqaro_prisma_available Prisma database availability, 1 for up and 0 for down.",
       "# TYPE soqaro_prisma_available gauge",
       `soqaro_prisma_available ${input.prismaAvailable ? 1 : 0}`,
       "# HELP soqaro_redis_available Redis availability, 1 for up and 0 for down.",
       "# TYPE soqaro_redis_available gauge",
       `soqaro_redis_available ${input.redisAvailable ? 1 : 0}`,
-      "# HELP soqaro_diagnostics_reports_total Accepted client diagnostics reports.",
-      "# TYPE soqaro_diagnostics_reports_total counter",
-      `soqaro_diagnostics_reports_total ${snapshot.diagnosticsReports}`,
-      "# HELP soqaro_diagnostics_rate_limited_total Client diagnostics reports rejected by rate limit.",
-      "# TYPE soqaro_diagnostics_rate_limited_total counter",
-      `soqaro_diagnostics_rate_limited_total ${snapshot.diagnosticsRateLimited}`,
       ""
     ].join("\n");
   }
 }
-
-

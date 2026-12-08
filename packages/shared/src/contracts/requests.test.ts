@@ -13,8 +13,7 @@ import {
   updatePlaylistRequestSchema,
   updateRadioAutopilotRequestSchema,
   updateRoomRequestSchema,
-  updatePlaybackRequestSchema,
-  reportTrackAssetUnavailableRequestSchema
+  updatePlaybackRequestSchema
 } from "./requests";
 import { personalizationTrackSchema } from "../personalization/models";
 import { neteaseTrackCandidateSchema } from "../providers/netease";
@@ -53,13 +52,15 @@ describe("request contracts", () => {
   });
 
   it("validates room creation and join code payloads", () => {
-    expect(createRoomRequestSchema.parse({
-      visibility: "private",
-      roomType: "interactive",
-      name: "  Study Room ",
-      description: "  For late night listening  ",
-      password: "secret"
-    })).toEqual({
+    expect(
+      createRoomRequestSchema.parse({
+        visibility: "private",
+        roomType: "interactive",
+        name: "  Study Room ",
+        description: "  For late night listening  ",
+        password: "secret"
+      })
+    ).toEqual({
       visibility: "private",
       roomType: "interactive",
       name: "Study Room",
@@ -75,25 +76,31 @@ describe("request contracts", () => {
     });
     expect(() => createRoomRequestSchema.parse({ visibility: "friends", roomType: "interactive" })).toThrow();
     expect(() => createRoomRequestSchema.parse({ visibility: "public" })).toThrow();
-    expect(() => createRoomRequestSchema.parse({
-      visibility: "public",
-      roomType: "radio",
-      radioAutopilot: { enabled: false },
-      newMemberPermissions: { library: true, queue: true, player: true }
-    })).toThrow();
-    expect(updateRoomRequestSchema.parse({
-      visibility: "public",
-      name: "Room",
-      description: null,
-      password: "",
-      newMemberPermissions: { library: false, queue: true, player: false }
-    }).newMemberPermissions).toEqual({ library: false, queue: true, player: false });
-    expect(() => updateRoomRequestSchema.parse({
-      visibility: "public",
-      roomType: "radio",
-      radioAutopilot: { enabled: false },
-      name: "Room"
-    })).toThrow();
+    expect(() =>
+      createRoomRequestSchema.parse({
+        visibility: "public",
+        roomType: "radio",
+        radioAutopilot: { enabled: false },
+        newMemberPermissions: { library: true, queue: true, player: true }
+      })
+    ).toThrow();
+    expect(
+      updateRoomRequestSchema.parse({
+        visibility: "public",
+        name: "Room",
+        description: null,
+        password: "",
+        newMemberPermissions: { library: false, queue: true, player: false }
+      }).newMemberPermissions
+    ).toEqual({ library: false, queue: true, player: false });
+    expect(() =>
+      updateRoomRequestSchema.parse({
+        visibility: "public",
+        roomType: "radio",
+        radioAutopilot: { enabled: false },
+        name: "Room"
+      })
+    ).toThrow();
     expect(updateRadioAutopilotRequestSchema.parse({ enabled: true })).toEqual({ enabled: true });
     expect(() => updateRadioAutopilotRequestSchema.parse({ enabled: true, seedTrackId: "track_seed" })).toThrow();
     expect(insertRadioAutopilotNextTrackRequestSchema.parse({ trackId: "track_next" })).toEqual({
@@ -102,44 +109,16 @@ describe("request contracts", () => {
     expect(() => insertRadioAutopilotNextTrackRequestSchema.parse({ trackIds: ["track_next"] })).toThrow();
   });
 
-  it("validates track registration numeric bounds", () => {
+  it("validates upstream provider track registration", () => {
     const validTrack = {
       title: "Song",
       artist: "Artist",
       album: null,
       durationMs: 120_000,
       bitrate: 320_000,
-      sizeBytes: 5_000_000,
-      fileHash: "hash",
       artworkUrl: null,
-      sourceType: "local_upload" as const,
-      originalAsset: {
-        assetId: "a".repeat(64),
-        kind: "original" as const,
-        fileHash: "b".repeat(64),
-        mimeType: "audio/flac",
-        sizeBytes: 5_000_000,
-        unitSize: 1_048_576 as const,
-        unitCount: 5,
-        merkleRoot: "c".repeat(64)
-      },
-      playbackAsset: {
-        assetId: "d".repeat(64),
-        kind: "playback" as const,
-        sourceFileHash: "b".repeat(64),
-        profileId: "opus-music-v4" as const,
-        codec: "opus" as const,
-        container: "audio/ogg" as const,
-        sampleRate: 48_000 as const,
-        channels: 2 as const,
-        bitrate: 256_000 as const,
-        durationMs: 120_000,
-        segmentDurationMs: 2_000 as const,
-        seekPrerollMs: 80 as const,
-        unitCount: 60,
-        merkleRoot: "e".repeat(64),
-        encoder: { name: "@audio/opus-encode" as const, version: "3.4.0" as const }
-      }
+      sourceType: "netease" as const,
+      sourceRef: { provider: "netease" as const, trackId: "123456" }
     };
 
     expect(registerTrackRequestSchema.parse(validTrack)).toMatchObject(validTrack);
@@ -162,21 +141,13 @@ describe("request contracts", () => {
       })
     ).toThrow();
     expect(() => registerTrackRequestSchema.parse({ ...validTrack, audioPayload: "base64" })).toThrow();
-    expect(() => registerTrackRequestSchema.parse({
-      ...validTrack,
-      playbackAsset: { ...validTrack.playbackAsset, payload: "base64" }
-    })).toThrow();
-
-    expect(
+    expect(() =>
       registerTrackRequestSchema.parse({
         ...validTrack,
-        sourceType: "netease",
-        sourceRef: { provider: "netease", trackId: "123456" }
+        sourceType: "local_upload"
       })
-    ).toMatchObject({
-      sourceType: "netease",
-      sourceRef: { provider: "netease", trackId: "123456" }
-    });
+    ).toThrow();
+
     expect(
       registerTrackRequestSchema.parse({
         ...validTrack,
@@ -187,12 +158,6 @@ describe("request contracts", () => {
       sourceType: "qqmusic",
       sourceRef: { provider: "qqmusic", trackId: "003abc" }
     });
-    expect(() =>
-      registerTrackRequestSchema.parse({
-        ...validTrack,
-        sourceType: "netease"
-      })
-    ).toThrow();
     expect(() =>
       registerTrackRequestSchema.parse({
         ...validTrack,
@@ -212,13 +177,6 @@ describe("request contracts", () => {
         sourceRef: { provider: "netease", trackId: "123" }
       })
     ).toThrow();
-    expect(() =>
-      registerTrackRequestSchema.parse({
-        ...validTrack,
-        sourceType: "local_upload",
-        sourceRef: { provider: "qqmusic", trackId: "123" }
-      })
-    ).toThrow();
   });
 
   it("requires positive playback expectedVersion", () => {
@@ -226,13 +184,11 @@ describe("request contracts", () => {
       updatePlaybackRequestSchema.parse({
         action: "seek",
         positionMs: 1000,
-        actorPeerId: "peer_1",
         expectedVersion: 1
       })
     ).toEqual({
       action: "seek",
       positionMs: 1000,
-      actorPeerId: "peer_1",
       expectedVersion: 1
     });
 
@@ -246,48 +202,8 @@ describe("request contracts", () => {
 
     expect(() =>
       updatePlaybackRequestSchema.parse({
-        action: "play",
-        playbackAssetId: "not-an-asset-id",
+        action: "set-mode",
         expectedVersion: 1
-      })
-    ).toThrow();
-  });
-
-  it("validates reportTrackAssetUnavailableRequestSchema", () => {
-    expect(
-      reportTrackAssetUnavailableRequestSchema.parse({
-        trackId: "track_123",
-        reason: "source-missing"
-      })
-    ).toEqual({
-      trackId: "track_123",
-      reason: "source-missing"
-    });
-
-    expect(
-      reportTrackAssetUnavailableRequestSchema.parse({
-        trackId: "track_123",
-        reason: "asset-corrupt"
-      })
-    ).toEqual({
-      trackId: "track_123",
-      reason: "asset-corrupt"
-    });
-
-    expect(
-      reportTrackAssetUnavailableRequestSchema.parse({
-        trackId: "track_123",
-        reason: "permission-denied"
-      })
-    ).toEqual({
-      trackId: "track_123",
-      reason: "permission-denied"
-    });
-
-    expect(() =>
-      reportTrackAssetUnavailableRequestSchema.parse({
-        trackId: "track_123",
-        reason: "invalid-reason"
       })
     ).toThrow();
   });
@@ -311,11 +227,9 @@ describe("request contracts", () => {
       album: null,
       durationMs: 120000,
       bitrate: null,
-      sizeBytes: 1024,
-      mimeType: "audio/mpeg",
-      fileHash: "a".repeat(64),
       artworkUrl: null,
-      sourceType: "local_upload" as const
+      sourceType: "netease" as const,
+      sourceRef: { provider: "netease" as const, trackId: "12345" }
     };
     expect(() =>
       registerTracksRequestSchema.parse({
@@ -355,10 +269,8 @@ describe("request contracts", () => {
           album: null,
           durationMs: 1000,
           bitrate: null,
-          sizeBytes: 128,
-          mimeType: "audio/mpeg",
-          fileHash: "b".repeat(64),
-          sourceType: "local_upload",
+          sourceType: "netease",
+          sourceRef: { provider: "netease", trackId: "1" },
           artworkUrl: url
         }).artworkUrl
       ).toBe(url);
@@ -405,10 +317,8 @@ describe("request contracts", () => {
           album: null,
           durationMs: 1000,
           bitrate: null,
-          sizeBytes: 128,
-          mimeType: "audio/mpeg",
-          fileHash: "b".repeat(64),
-          sourceType: "local_upload",
+          sourceType: "netease",
+          sourceRef: { provider: "netease", trackId: "1" },
           artworkUrl: url
         })
       ).toThrow();

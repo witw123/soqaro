@@ -21,7 +21,6 @@ type RoomPresenceStore = Map<
   Map<
     string,
     {
-      peerId: string | null;
       presenceState: "online" | "reconnecting" | "offline";
       expiresAt: number;
     }
@@ -40,11 +39,6 @@ export type RoomCoreServices = {
   roomService: RoomService;
 };
 
-/**
- * 房间域完整依赖图的唯一装配点:生产(RoomCoreModule)与单测共用同一函数,
- * 保证测试态与生产态构造的是同一套状态模型,不存在第二套装配。
- * 内存态(rooms/presence)可注入以获得测试隔离,缺省新建。
- */
 export function buildRoomCoreServices(input: {
   authService: AuthService;
   prisma: PrismaService;
@@ -78,7 +72,11 @@ export function buildRoomCoreServices(input: {
     roomActivityService,
     input.redis
   );
-  const contentService = new RoomContentService(input.authService, roomRecordRepository, roomPlaybackService);
+  const contentService = new RoomContentService(
+    input.authService,
+    roomRecordRepository,
+    roomPlaybackService
+  );
   const lifecycleService = new RoomLifecycleService(
     input.authService,
     roomRecordRepository,
@@ -115,10 +113,6 @@ export function buildRoomCoreServices(input: {
   };
 }
 
-/**
- * 单测便捷装配:传入(通常是 mock 的)基础设施对象,得到完整的房间域服务束。
- * mock → 具体类型的收窄只在这一处发生,替代散落在各 spec 的 as never。
- */
 export function createRoomCoreServices(input: {
   authService: AuthService;
   prisma: object;

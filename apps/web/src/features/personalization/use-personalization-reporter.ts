@@ -147,7 +147,6 @@ export function toPersonalizationTrack(track: TrackMeta | null): Personalization
   if (!track) return null;
   const provider = track.sourceRef?.provider ?? track.sourceType;
   if (
-    provider !== "local_upload" &&
     provider !== "netease" &&
     provider !== "qqmusic" &&
     provider !== "bilibili" &&
@@ -155,7 +154,7 @@ export function toPersonalizationTrack(track: TrackMeta | null): Personalization
   ) {
     return null;
   }
-  const providerTrackId = track.sourceRef?.trackId ?? track.fileHash ?? track.id;
+  const providerTrackId = track.sourceRef?.trackId ?? track.id;
   if (!providerTrackId) return null;
   return {
     provider,
@@ -178,7 +177,6 @@ function createSessionId() { return typeof crypto !== "undefined" && typeof cryp
 
 async function enrichPersonalizationTrack(track: PersonalizationTrackInput) {
   if (
-    track.provider === "local_upload" ||
     track.provider === "bilibili" ||
     track.provider === "alist" ||
     (track.providerTags?.length && track.releaseTime)

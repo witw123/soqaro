@@ -1,4 +1,4 @@
-﻿import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnauthorizedException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, Optional, UnauthorizedException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Request } from "express";
 import {
@@ -225,18 +225,15 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       instances = Math.max(1, active.length);
     }
     const healthy = summaries.filter((room) => room.health === "healthy").length;
-    const degraded = summaries.filter((room) => room.health === "degraded").length;
-    const critical = summaries.filter((room) => room.health === "critical").length;
+    const degraded = 0;
+    const critical = 0;
     const unknown = summaries.filter((room) => room.health === "unknown").length;
     const mem = process.memoryUsage();
     const metricsSnapshot = this.metricsService?.snapshot() ?? {
       wsConnections: 0,
       activeRooms: 0,
       realtimeFailures: 0,
-      playbackConflicts: 0,
-      iceFailures: 0,
-      diagnosticsReports: 0,
-      diagnosticsRateLimited: 0
+      playbackConflicts: 0
     };
     return {
       generatedAt: now.toISOString(),
@@ -254,8 +251,7 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       network: {
         wsConnections: metricsSnapshot.wsConnections,
         realtimeFailures: metricsSnapshot.realtimeFailures,
-        playbackConflicts: metricsSnapshot.playbackConflicts,
-        iceFailures: metricsSnapshot.iceFailures
+        playbackConflicts: metricsSnapshot.playbackConflicts
       },
       users: {
         total: users.length,
@@ -300,13 +296,13 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
   async roomDetail(roomId: string) {
     const row = await this.prisma.roomState.findUnique({ where: { id: roomId } });
     if (!row) throw new NotFoundException("房间不存在。");
-    const members = Array.isArray(row.members) ? row.members as Array<{ id?: string; peerId?: string | null; presenceState?: string; [key: string]: unknown }> : [];
+    const members = Array.isArray(row.members) ? row.members as Array<{ id?: string; presenceState?: string; [key: string]: unknown }> : [];
     const livePresence = await this.roomPresence.getPresenceSnapshot(row.id, members as RoomMember[]);
     const summary = await this.roomSummary(row, livePresence);
     const liveMembers = members.map((member) => {
       if (!member.id) return member;
       const live = livePresence.get(member.id);
-      return live ? { ...member, peerId: live.peerId, presenceState: live.presenceState } : { ...member, peerId: null, presenceState: "offline" };
+      return live ? { ...member, presenceState: live.presenceState } : { ...member, presenceState: "offline" };
     });
     return {
       ...summary,
@@ -342,7 +338,7 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
     ]);
     const onlineRoomCounts = new Map<string, number>();
     await Promise.all(rooms.map(async (room) => {
-      const members = Array.isArray(room.members) ? room.members as Array<{ id?: string; peerId?: string | null; presenceState?: string }> : [];
+      const members = Array.isArray(room.members) ? room.members as Array<{ id?: string; presenceState?: string }> : [];
       const livePresence = await this.roomPresence.getPresenceSnapshot(room.id, members as RoomMember[]);
       for (const member of members) {
         if (member.id && livePresence.get(member.id)?.presenceState === "online") onlineRoomCounts.set(member.id, (onlineRoomCounts.get(member.id) ?? 0) + 1);
@@ -819,21 +815,16 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       playback: unknown;
       updatedAt: Date;
     },
-    livePresence?: Map<string, { peerId: string | null; presenceState: string }>
+    livePresence?: Map<string, { presenceState: string }>
   ) {
     const members = Array.isArray(row.members)
-      ? (row.members as Array<{ id?: string; nickname?: string; presenceState?: string; peerId?: string | null }>)
+      ? (row.members as Array<{ id?: string; nickname?: string; presenceState?: string }>)
       : [];
     const playback = (row.playback ?? {}) as { status?: string; currentTrackId?: string };
     const tracks = Array.isArray(row.tracks) ? (row.tracks as Array<{ id?: string; title?: string }>) : [];
     const presence = livePresence ?? await this.roomPresence.getPresenceSnapshot(row.id, members as RoomMember[]);
     const onlineMembers = members.filter((member) => member.id && presence.get(member.id)?.presenceState === "online");
-    const reportedPeerIds = await this.readReportedPeerIds(row.id);
-    const reported = onlineMembers.filter((member) => {
-      const peerId = presence.get(member.id!)?.peerId;
-      return !!peerId && reportedPeerIds.has(peerId);
-    }).length;
-    const health = await this.resolveRoomHealth(row.id, onlineMembers, presence, reportedPeerIds);
+    const health = onlineMembers.length > 0 ? ("healthy" as const) : ("unknown" as const);
     return {
       id: row.id,
       joinCode: row.joinCode,
@@ -849,41 +840,9 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       playbackStatus: playback.status ?? "idle",
       currentTrackTitle: tracks.find((track) => track.id === playback.currentTrackId)?.title ?? null,
       health,
-      telemetryCoverage: { reported, total: onlineMembers.length },
+      telemetryCoverage: { reported: onlineMembers.length, total: onlineMembers.length },
       updatedAt: row.updatedAt.toISOString()
     };
-  }
-
-  private async resolveRoomHealth(roomId: string, onlineMembers: Array<{ id?: string }>, livePresence: Map<string, { peerId: string | null; presenceState: string }>, reportedPeerIds: Set<string>) {
-    if (onlineMembers.length === 0) return "unknown" as const;
-    if (!this.redis.isAvailable() || reportedPeerIds.size === 0) return "unknown" as const;
-    const peerIds = onlineMembers.map((member) => member.id ? livePresence.get(member.id)?.peerId : null).filter((peerId): peerId is string => !!peerId && reportedPeerIds.has(peerId));
-    if (peerIds.length < onlineMembers.length) return "degraded" as const;
-    let rawReports: Array<string | null>;
-    try {
-      rawReports = await this.redis.getStrings(peerIds.map((peerId) => "soqaro:admin:telemetry:peer:" + roomId + ":" + peerId));
-    } catch {
-      return "unknown" as const;
-    }
-    let hasDegraded = false;
-    let missingReport = false;
-    for (const raw of rawReports) {
-      if (!raw) { missingReport = true; continue; }
-      try {
-        const report = JSON.parse(raw) as { peers?: Array<{ mediaConnectionState?: string | null; mediaTrackState?: string | null; packetLossRate?: number | null; jitterMs?: number | null; rttMs?: number | null }> };
-        for (const peer of report.peers ?? []) {
-          if (peer.mediaConnectionState === "failed" || peer.mediaTrackState === "failed" || (peer.packetLossRate ?? 0) >= 0.05 || (peer.jitterMs ?? 0) >= 50 || (peer.rttMs ?? 0) >= 500) return "critical" as const;
-          if ((peer.mediaConnectionState && !["connected", "completed", "new"].includes(peer.mediaConnectionState)) || (peer.packetLossRate ?? 0) >= 0.03 || (peer.jitterMs ?? 0) >= 30 || (peer.rttMs ?? 0) >= 250 || peer.mediaTrackState === "ended") hasDegraded = true;
-        }
-      } catch { hasDegraded = true; }
-    }
-    return missingReport || hasDegraded ? "degraded" as const : "healthy" as const;
-  }
-
-  private async readReportedPeerIds(roomId: string) {
-    if (!this.redis.isAvailable()) return new Set<string>();
-    const members = await this.redis.getSortedSetMembersByScore(`soqaro:admin:telemetry:room-peers:${roomId}`, Date.now() - 45_000, "+inf").catch(() => []);
-    return new Set(members);
   }
 
   private async publishUserInvalidated(userId: string) {
@@ -900,7 +859,6 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
       bilibili: 0,
       netease: 0,
       qqmusic: 0,
-      local_upload: 0,
       alist: 0,
       other: 0
     };
@@ -918,8 +876,6 @@ export class AdminService implements OnModuleInit, OnModuleDestroy {
           distribution.netease += 1;
         } else if (source === "qqmusic" || source.includes("qq")) {
           distribution.qqmusic += 1;
-        } else if (source === "local_upload" || source === "local") {
-          distribution.local_upload += 1;
         } else if (source === "alist") {
           distribution.alist += 1;
         } else {

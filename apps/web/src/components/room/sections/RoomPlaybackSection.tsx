@@ -8,19 +8,17 @@ import type {
   RoomSnapshot,
   TrackMeta
 } from "@soqaro/shared";
-import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
 import { BottomPlayerController } from "@/components/bottom-player/BottomPlayerController";
 import { getNextPlaybackMode } from "@/components/bottom-player/playback-mode";
 
 export type RoomPlaybackSectionProps = {
   audioRef: RefObject<HTMLAudioElement | null>;
-  isSourceOwner: boolean;
   roomSnapshot: RoomSnapshot | null;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   activeSession: AuthSession | null;
   currentTrack: TrackMeta | null;
   canReorderQueue: boolean;
   playerResetEpoch: number;
+  getLocalPlaybackPositionMs?: () => number | null;
   onPlaybackPositionChange: (pos: number) => void;
   onVolumeChange: (vol: number) => void;
   onPlay: (trackId?: string) => void | Promise<void>;
@@ -40,13 +38,12 @@ export type RoomPlaybackSectionProps = {
 
 function RoomPlaybackSectionComponent({
   audioRef,
-  isSourceOwner,
   roomSnapshot,
-  playbackBarrier,
   activeSession,
   currentTrack,
   canReorderQueue,
   playerResetEpoch,
+  getLocalPlaybackPositionMs,
   onPlaybackPositionChange,
   onVolumeChange,
   onPlay,
@@ -79,14 +76,13 @@ function RoomPlaybackSectionComponent({
     <BottomPlayerController
       mobileVariant="compact"
       audioRef={audioRef}
-      isSourceOwner={isSourceOwner}
       roomSnapshot={roomSnapshot}
-      playbackBarrier={playbackBarrier}
       activeSession={activeSession}
       currentTrack={currentTrack}
       canSeekPlayback={!isHostControlledRoom || isRoomHost}
       canControlPlaybackOverride={isHostControlledRoom ? isRoomHost : undefined}
       resetEpoch={playerResetEpoch}
+      getLocalPlaybackPositionMs={getLocalPlaybackPositionMs}
       onPlaybackPositionChange={onPlaybackPositionChange}
       onVolumeChange={onVolumeChange}
       onPlay={onPlay as () => void}

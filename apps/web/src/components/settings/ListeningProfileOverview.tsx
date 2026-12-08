@@ -6,11 +6,7 @@ import { soqaroApi } from "@/lib/network/soqaro-api";
 import { usePersonalizationProfile } from "@/features/personalization/use-personalization-profile";
 import { useLocalPlayer } from "@/features/playback/local-player-context";
 import { useFavoriteTracks } from "@/features/favorites/use-favorite-tracks";
-import {
-  buildPlaybackStatusMessage,
-  prepareTrackForImmediatePlayback
-} from "@/features/playback/provider-playback-preparation";
-import { toProviderTrackRecord } from "@/features/playlist/local-playlist";
+import { toProviderTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import { MediaArtwork } from "@/components/ui/media-artwork";
 import { TasteExclusionsManager } from "@/components/discovery/TasteExclusionsManager";
 import {
@@ -26,8 +22,7 @@ const sourceConfig = {
   netease: { label: "网易云音乐", color: "bg-[#fa233b]", dot: "#fa233b", text: "text-[#fa233b]" },
   qqmusic: { label: "QQ 音乐", color: "bg-[#10b981]", dot: "#10b981", text: "text-[#10b981]" },
   bilibili: { label: "哔哩哔哩", color: "bg-[#00aeec]", dot: "#00aeec", text: "text-[#00aeec]" },
-  alist: { label: "Alist 网盘", color: "bg-[#3b82f6]", dot: "#3b82f6", text: "text-[#3b82f6]" },
-  local_upload: { label: "本地音频", color: "bg-[#94a3b8]", dot: "#94a3b8", text: "text-[#94a3b8]" }
+  alist: { label: "Alist 网盘", color: "bg-[#3b82f6]", dot: "#3b82f6", text: "text-[#3b82f6]" }
 } as const;
 
 export function ListeningProfileOverview({
@@ -48,9 +43,8 @@ export function ListeningProfileOverview({
 
   const handlePlayTrack = async (candidate: ProviderTrackCandidate) => {
     try {
-      const prepared = await prepareTrackForImmediatePlayback(candidate);
-      await player.playTrack(prepared.record);
-      setStatusMessage(buildPlaybackStatusMessage(candidate.title, prepared.source));
+      await player.playTrack(toProviderTrackRecord(candidate));
+      setStatusMessage(`正在播放《${candidate.title}》`);
     } catch {
       setStatusMessage(`播放《${candidate.title}》失败`);
     }
@@ -61,9 +55,9 @@ export function ListeningProfileOverview({
     setActiveRadioTrackKey(key);
     try {
       const radioTracks = await soqaroApi.getTrackRadio({ seedTrack: candidate, limit: 15 });
-      const prepared = await prepareTrackForImmediatePlayback(candidate);
+      const seedRecord = toProviderTrackRecord(candidate);
       const queuedTracks = radioTracks.slice(0, 10).map((nextTrack) => toProviderTrackRecord(nextTrack));
-      await player.playTracks([prepared.record, ...queuedTracks], 0);
+      await player.playTracks([seedRecord, ...queuedTracks], 0);
       setStatusMessage(`已开启从《${candidate.title}》出发的单曲漫游`);
     } catch {
       setStatusMessage(`开启漫游失败，请稍后重试`);

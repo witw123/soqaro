@@ -8,7 +8,6 @@ export type SessionLease = {
   instanceId?: string;
   roomId?: string;
   sessionId?: string;
-  peerId?: string;
   socketId?: string;
   fenceToken?: string;
 };
@@ -20,20 +19,11 @@ type VerifiedSocketLease = {
   expiresAtMs: number;
 };
 
-/**
- * Single-active-socket ownership of a room session, stored in Redis. The
- * lease lets a reconnecting client reclaim its session from a stale socket
- * that never fired a disconnect event, while a crashed client's lease can
- * still expire without an explicit disconnect.
- */
 @Injectable()
 export class RoomSessionLeaseService {
   private readonly logger = new Logger(RoomSessionLeaseService.name);
   private readonly roomLockTtlMs = 30_000;
   private readonly roomLockWaitMs = 3_000;
-  // ICE candidate bursts can otherwise perform two Redis reads per signal
-  // (sender and receiver). A short positive cache keeps fencing responsive
-  // while collapsing hundreds of repeated checks during a ten-member join.
   private readonly socketLeaseVerificationTtlMs = 1_000;
   private readonly maxVerifiedSocketLeases = 2_048;
   private readonly verifiedSocketLeases = new Map<string, VerifiedSocketLease>();
@@ -49,73 +39,13 @@ export class RoomSessionLeaseService {
     return `soqaro:realtime-session:${roomId}:${sessionId}`;
   }
 
-  peerKey(roomId: string, peerId: string) {
-    return `soqaro:realtime-peer:${roomId}:${peerId}`;
-  }
-
-  async claimPeerId(roomId: string, sessionId: string, peerId: string) {
-    return this.withRoomLock(roomId, async () => {
-      try {
-        const existing = await this.redisService.getJson<{ sessionId?: string }>(
-          this.peerKey(roomId, peerId)
-        );
-        if (existing?.sessionId && existing.sessionId !== sessionId) {
-          const otherLease = await this.redisService.getJson<{ peerId?: string }>(
-            this.key(roomId, existing.sessionId)
-          );
-          if (otherLease?.peerId === peerId) {
-            throw new WsException("Peer ID is already in use.");
-          }
-        }
-        const redisWithSet = this.redisService as RedisService & {
-          setJson?: (key: string, value: unknown, ttlSeconds?: number) => Promise<void>;
-        };
-        if (typeof redisWithSet.setJson === "function") {
-          await redisWithSet.setJson(
-            this.peerKey(roomId, peerId),
-            { sessionId },
-            Math.ceil(this.sessionLeaseTtlMs / 1000)
-          );
-        }
-      } catch (error) {
-        if (error instanceof WsException) {
-          throw error;
-        }
-        if (isStrictRealtimeCoordination()) {
-          throw error;
-        }
-      }
-    });
-  }
-
-  async releasePeerId(roomId?: string, sessionId?: string, peerId?: string) {
-    if (!roomId || !sessionId || !peerId) {
-      return;
-    }
-    try {
-      await this.redisService.deleteJsonIfValue(this.peerKey(roomId, peerId), { sessionId });
-    } catch {
-      // Peer key expiry is the fallback cleanup path.
-    }
-  }
-
-  async forceDelete(roomId: string, sessionId: string, peerId?: string) {
+  async forceDelete(roomId: string, sessionId: string) {
     try {
       const redisWithDelete = this.redisService as RedisService & {
         delete?: (key: string) => Promise<void>;
       };
-      let resolvedPeerId = peerId;
-      if (!resolvedPeerId) {
-        const existing = await this.redisService.getJson<{ peerId?: string }>(
-          this.key(roomId, sessionId)
-        );
-        resolvedPeerId = existing?.peerId;
-      }
       if (typeof redisWithDelete.delete === "function") {
         await redisWithDelete.delete(this.key(roomId, sessionId));
-      }
-      if (resolvedPeerId) {
-        await this.releasePeerId(roomId, sessionId, resolvedPeerId);
       }
     } catch {
       // Lease expiry is the fallback cleanup path.
@@ -125,7 +55,6 @@ export class RoomSessionLeaseService {
   async claim(
     roomId: string,
     sessionId: string,
-    peerId: string,
     socketId: string,
     fenceToken: string
   ) {
@@ -137,7 +66,6 @@ export class RoomSessionLeaseService {
             instanceId: this.roomRealtimeBroadcaster.instanceId,
             roomId,
             sessionId,
-            peerId,
             socketId,
             fenceToken
           },
@@ -160,7 +88,6 @@ export class RoomSessionLeaseService {
         if (isStrictRealtimeCoordination()) {
           throw error;
         }
-        // Local signaling remains available in development when Redis is down.
         return null;
       }
     });
@@ -188,7 +115,6 @@ export class RoomSessionLeaseService {
   ): Promise<"renewed" | "missing" | "replaced" | "unavailable"> {
     const roomId = client.data.roomId as string;
     const sessionId = client.data.sessionId as string;
-    const peerId = client.data.peerId as string;
     const fenceToken = client.data.sessionFenceToken as string;
     try {
       const renewed = await this.redisService.renewJsonLeaseIfValue(
@@ -197,7 +123,6 @@ export class RoomSessionLeaseService {
           instanceId: this.roomRealtimeBroadcaster.instanceId,
           roomId,
           sessionId,
-          peerId,
           socketId: client.id,
           fenceToken
         },
@@ -205,16 +130,6 @@ export class RoomSessionLeaseService {
       );
       if (renewed) {
         this.rememberSocketLease(roomId, sessionId, client.id, fenceToken);
-        const redisWithSet = this.redisService as RedisService & {
-          setJson?: (key: string, value: unknown, ttlSeconds?: number) => Promise<void>;
-        };
-        if (peerId && typeof redisWithSet.setJson === "function") {
-          await redisWithSet.setJson(
-            this.peerKey(roomId, peerId),
-            { sessionId },
-            Math.ceil(this.sessionLeaseTtlMs / 1000)
-          );
-        }
         return "renewed";
       }
 
@@ -246,7 +161,6 @@ export class RoomSessionLeaseService {
         instanceId: this.roomRealtimeBroadcaster.instanceId,
         roomId,
         sessionId,
-        peerId: client.data.peerId as string,
         socketId: client.id,
         fenceToken
       });
@@ -258,11 +172,10 @@ export class RoomSessionLeaseService {
   async belongsTo(
     roomId: string,
     sessionId: string,
-    expected?: { peerId?: string; socketId?: string; fenceToken?: string }
+    expected?: { socketId?: string; fenceToken?: string }
   ) {
     try {
       const lease = await this.redisService.getJson<{
-        peerId?: string;
         socketId?: string;
         fenceToken?: string;
       }>(this.key(roomId, sessionId));
@@ -270,9 +183,8 @@ export class RoomSessionLeaseService {
         return !isStrictRealtimeCoordination();
       }
       return (
-        ((!expected?.peerId || lease.peerId === expected.peerId) &&
-          (!expected?.socketId || lease.socketId === expected.socketId) &&
-          (!expected?.fenceToken || lease.fenceToken === expected.fenceToken))
+        (!expected?.socketId || lease.socketId === expected.socketId) &&
+        (!expected?.fenceToken || lease.fenceToken === expected.fenceToken)
       );
     } catch {
       return !isStrictRealtimeCoordination();
@@ -282,28 +194,23 @@ export class RoomSessionLeaseService {
   async delete(
     roomId: string,
     sessionId: string,
-    expected?: { peerId?: string; socketId?: string; fenceToken?: string }
+    expected?: { socketId?: string; fenceToken?: string }
   ) {
-    if (!expected?.peerId || !expected.socketId || !expected.fenceToken) {
+    if (!expected?.socketId || !expected.fenceToken) {
       return false;
     }
 
     this.invalidateSocket(expected.socketId);
 
     try {
-      // The old socket may be racing a replacement. Compare and delete in one
-      // Redis operation so a lease claimed after this cleanup starts cannot
-      // be removed by the stale disconnect timer.
       return await this.redisService.deleteJsonIfValue(this.key(roomId, sessionId), {
         instanceId: this.roomRealtimeBroadcaster.instanceId,
         roomId,
         sessionId,
-        peerId: expected.peerId,
         socketId: expected.socketId,
         fenceToken: expected.fenceToken
       });
     } catch {
-      // Ignore lease cleanup failures; the TTL limits stale ownership.
       return false;
     }
   }
@@ -312,7 +219,7 @@ export class RoomSessionLeaseService {
     roomId: string,
     sessionId: string,
     previousLease: SessionLease | null,
-    currentClaim: { peerId?: string; socketId: string; fenceToken: string }
+    currentClaim: { socketId: string; fenceToken: string }
   ) {
     if (!previousLease) {
       return this.delete(roomId, sessionId, currentClaim);
@@ -328,26 +235,25 @@ export class RoomSessionLeaseService {
             instanceId: this.roomRealtimeBroadcaster.instanceId,
             roomId,
             sessionId,
-            peerId: currentClaim.peerId ?? previousLease.peerId,
             socketId: currentClaim.socketId,
             fenceToken: currentClaim.fenceToken
           },
           previousLease,
           this.sessionLeaseTtlMs
         );
-        if (restored) {
-          if (previousLease.socketId && previousLease.fenceToken) {
-            this.rememberSocketLease(
-              roomId,
-              sessionId,
-              previousLease.socketId,
-              previousLease.fenceToken
-            );
-          }
+        if (restored && previousLease.socketId && previousLease.fenceToken) {
+          this.rememberSocketLease(
+            roomId,
+            sessionId,
+            previousLease.socketId,
+            previousLease.fenceToken
+          );
         }
         return restored;
       } catch (error) {
-        this.logger.warn(`Failed to rollback session lease: ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.warn(
+          `Failed to rollback session lease: ${error instanceof Error ? error.message : String(error)}`
+        );
         return false;
       }
     });

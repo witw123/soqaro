@@ -226,7 +226,7 @@ export class PersonalizationService {
       if (recentTracks.length >= 15) break;
     }
 
-    const sourceDistribution = (["netease", "qqmusic", "bilibili", "alist", "local_upload"] as const).map((source) => ({
+    const sourceDistribution = (["netease", "qqmusic", "bilibili", "alist"] as const).map((source) => ({
       source,
       listenedMs: Number(playbackEvents.filter((event) => event.provider === source).reduce((total, event) => total + event.listenedMs, BigInt(0)))
     })).filter((item) => item.listenedMs > 0);
@@ -354,7 +354,7 @@ export class PersonalizationService {
       liveRooms = publicRooms.slice(0, 6).map((snapshot) => {
         const hostMember = snapshot.room.members.find((member) => member.id === snapshot.room.hostId);
         const onlineCount = snapshot.room.members.filter(
-          (member) => member.presenceState === "online" && !!member.peerId
+          (member) => member.presenceState === "online"
         ).length;
         const currentTrack = snapshot.room.playback.currentTrackId
           ? snapshot.tracks.find((track) => track.id === snapshot.room.playback.currentTrackId) ?? null

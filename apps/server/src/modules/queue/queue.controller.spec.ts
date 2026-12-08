@@ -16,7 +16,6 @@ function buildSnapshot(): RoomSnapshot {
           nickname: "Host",
           role: "host",
           joinedAt: new Date().toISOString(),
-          peerId: "peer_host",
           presenceState: "online"
         }
       ],
@@ -25,9 +24,6 @@ function buildSnapshot(): RoomSnapshot {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        sourceSessionId: "guest_host",
-        sourcePeerId: "peer_host",
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 2,

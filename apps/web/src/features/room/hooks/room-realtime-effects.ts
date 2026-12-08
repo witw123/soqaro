@@ -21,6 +21,7 @@ import {
 const presenceHeartbeatIntervalMs = 10_000;
 const presenceAckTimeoutMs = 15_000;
 const presenceResubscribeCooldownMs = 10_000;
+
 export function useRoomRealtimeConnectionEffects(input: {
   roomSnapshot: RoomSnapshot | null;
   initialRoomId: string | null;
@@ -29,7 +30,6 @@ export function useRoomRealtimeConnectionEffects(input: {
   activeSessionRef: MutableRefObject<AuthSession | null>;
   currentRoomRef: MutableRefObject<RoomSnapshot | null>;
   activeRouteRoomIdRef: MutableRefObject<string | null>;
-  peerId: string;
   socketRef: MutableRefObject<RoomSocket | null>;
   isNavigatingRoomExit: boolean;
   lastRealtimeRoomEventAtRef: MutableRefObject<number>;
@@ -48,7 +48,6 @@ export function useRoomRealtimeConnectionEffects(input: {
     initialRoomId,
     isNavigatingRoomExit,
     lastRealtimeRoomEventAtRef,
-    peerId,
     requestRoomSnapshotResync,
     resubscribeRoomRef,
     roomSnapshot,
@@ -56,7 +55,6 @@ export function useRoomRealtimeConnectionEffects(input: {
   } = input;
   const {
     hasLocalMemberPresence,
-    localMemberPeerId,
     localMemberPresenceState,
     snapshotMembersCount,
     snapshotPresenceRevision,
@@ -120,7 +118,7 @@ export function useRoomRealtimeConnectionEffects(input: {
   const emitPresence = useCallback(() => {
     const currentSession = activeSessionRef.current;
     const currentRoomId = currentRoomRef.current?.room.id;
-    if (!currentRoomId || !currentSession?.userId || !peerId) {
+    if (!currentRoomId || !currentSession?.userId) {
       return;
     }
 
@@ -147,8 +145,7 @@ export function useRoomRealtimeConnectionEffects(input: {
       "room.presence",
       {
         roomId: currentRoomId,
-        sessionId: currentSession.userId,
-        peerId
+        sessionId: currentSession.userId
       },
       (ack?: { ok?: boolean; reason?: string }) => {
         if (presenceSequenceRef.current !== sequence) {
@@ -162,7 +159,6 @@ export function useRoomRealtimeConnectionEffects(input: {
     activeSessionRef,
     clearPresenceAckTimer,
     currentRoomRef,
-    peerId,
     socketRef,
     triggerPresenceResubscribe
   ]);
@@ -194,11 +190,6 @@ export function useRoomRealtimeConnectionEffects(input: {
       return;
     }
 
-    // The server renews both the presence record and the realtime session
-    // lease from room.presence. Keep this running for the entire room
-    // lifetime, including the normal "already online" state. A heartbeat
-    // that only starts after an offline snapshot lets a healthy socket expire
-    // while a background tab is throttled.
     startPresenceHeartbeat();
     return stopPresenceHeartbeat;
   }, [
@@ -273,9 +264,7 @@ export function useRoomRealtimeConnectionEffects(input: {
     const presenceRepairAction = resolvePresenceRepairAction({
       snapshotRoomId,
       activeSessionId: activeSession?.userId,
-      peerId,
       hasLocalMemberPresence,
-      localMemberPeerId,
       localMemberPresenceState,
       snapshotPresenceRevision,
       previousRepairKey: presenceRepairKeyRef.current,
@@ -296,9 +285,7 @@ export function useRoomRealtimeConnectionEffects(input: {
     emitPresence,
     activeSession?.userId,
     hasLocalMemberPresence,
-    localMemberPeerId,
     localMemberPresenceState,
-    peerId,
     requestRoomSnapshotResync,
     snapshotPresenceRevision,
     snapshotRoomId,
@@ -340,4 +327,3 @@ export function useRoomRealtimeConnectionEffects(input: {
     stopPresenceHeartbeat
   };
 }
-

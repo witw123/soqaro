@@ -1,22 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import type { LocalPlaylistTrackRecord } from "@/features/library/indexeddb";
-
-vi.mock("@/features/library/indexeddb", () => ({
-  getCachedLibraryTrack: vi.fn(),
-  upsertCachedLibraryTrack: vi.fn(),
-  upsertLocalPlaylistTrack: vi.fn()
-}));
-vi.mock("@/features/library/local-audio-storage", () => ({
-  getLocalAudioCacheFile: vi.fn(),
-  getLocalAudioFile: vi.fn()
-}));
-vi.mock("@/features/library/audio-metadata", () => ({
-  readEmbeddedAudioMetadata: vi.fn()
-}));
-vi.mock("./loudness", () => ({
-  analyzeAudioBlobLoudness: vi.fn()
-}));
-
+import { describe, expect, it } from "vitest";
+import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import {
   popPreviousPlayedTrackIndex,
   pushPlayedTrackHistory,
@@ -30,15 +13,10 @@ function makeTrack(id: string): LocalPlaylistTrackRecord {
     artist: "Artist",
     album: null,
     durationMs: 180_000,
-    mimeType: "audio/mpeg",
-    sizeBytes: 1_000_000,
     artworkUrl: null,
     lyrics: null,
     provider: "netease",
     providerTrackId: id,
-    fileName: `song-${id}.mp3`,
-    fileHash: `hash-${id}`,
-    availableOffline: true,
     createdAt: "2026-10-30T00:00:00.000Z",
     updatedAt: "2026-10-30T00:00:00.000Z"
   };
@@ -69,7 +47,6 @@ describe("local playback mode batch selection and shuffle history", () => {
       random: () => 0
     });
 
-    // With deterministic random () => 0 on ["1", "2", "3", "4"], Fisher-Yates rotates to ["2", "3", "4", "1"]
     expect(selection.selectedIndex).toBe(1);
     expect(selection.shuffleBag).toEqual(["3", "4", "1"]);
   });

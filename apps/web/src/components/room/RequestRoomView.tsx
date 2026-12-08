@@ -340,16 +340,12 @@ export function RequestRoomView(props: RoomDashboardViewProps) {
                     canControlPlayback={props.canControlPlayback}
                     canManageAllTracks={isHost}
                     canManageLibrary={isHost}
-                    localFolderName={props.localStorageSummary.localFolderName}
-                    localSavedFileHashes={props.localStorageSummary.localSavedFileHashes}
                     members={props.roomSnapshot.room.members}
                     onAddToQueue={props.onAddToQueue}
                     onBatchAddToQueue={props.onBatchAddToQueue}
                     onDeletePlaylist={props.onDeletePlaylist}
                     onDeleteTrack={props.onDeleteTrack}
                     onDeleteTracks={props.onDeleteTracks}
-                    onFilesSelected={props.onFilesSelected}
-                    onImportCachedTrack={props.onImportCachedTrack}
                     onImportNeteaseTrack={props.onImportNeteaseTrack}
                     onImportNeteaseTracks={props.onImportNeteaseTracks}
                     onImportQqMusicTrack={props.onImportQqMusicTrack}
@@ -359,12 +355,10 @@ export function RequestRoomView(props: RoomDashboardViewProps) {
                     onLoadPlaylistIntoRoom={props.onLoadPlaylistIntoRoom}
                     onPlayTrack={props.onPlayTrack}
                     onReorderTracks={props.onReorderTracks}
-                    onSaveTrackToLocal={props.onSaveTrackToLocal}
                     onRefreshRoom={props.onRefreshRoom}
                     roomId={props.roomSnapshot.room.id}
                     roomPlaylists={props.roomSnapshot.playlists}
                     tracks={props.roomSnapshot.tracks}
-                    uploadedTracks={props.uploadedTracks}
                   />
                 </div>
               ) : (
@@ -373,10 +367,8 @@ export function RequestRoomView(props: RoomDashboardViewProps) {
                     activeSession={props.activeSession}
                     canManageLibrary={isHost}
                     currentRoomId={props.roomSnapshot.room.id}
-                    localStorageSummary={props.localStorageSummary}
                     onImportBilibiliTrack={props.onImportBilibiliTrack}
                     onImportBilibiliTracks={props.onImportBilibiliTracks}
-                    onImportCachedTrack={props.onImportCachedTrack}
                     onImportNeteaseTrack={props.onImportNeteaseTrack}
                     onImportNeteaseTracks={props.onImportNeteaseTracks}
                     onImportQqMusicTrack={props.onImportQqMusicTrack}
@@ -556,16 +548,12 @@ export function RequestRoomView(props: RoomDashboardViewProps) {
                   canControlPlayback={props.canControlPlayback}
                   canManageAllTracks={isHost}
                   canManageLibrary={isHost}
-                  localFolderName={props.localStorageSummary.localFolderName}
-                  localSavedFileHashes={props.localStorageSummary.localSavedFileHashes}
                   members={props.roomSnapshot.room.members}
                   onAddToQueue={props.onAddToQueue}
                   onBatchAddToQueue={props.onBatchAddToQueue}
                   onDeletePlaylist={props.onDeletePlaylist}
                   onDeleteTrack={props.onDeleteTrack}
                   onDeleteTracks={props.onDeleteTracks}
-                  onFilesSelected={props.onFilesSelected}
-                  onImportCachedTrack={props.onImportCachedTrack}
                   onImportNeteaseTrack={props.onImportNeteaseTrack}
                   onImportNeteaseTracks={props.onImportNeteaseTracks}
                   onImportQqMusicTrack={props.onImportQqMusicTrack}
@@ -575,12 +563,10 @@ export function RequestRoomView(props: RoomDashboardViewProps) {
                   onLoadPlaylistIntoRoom={props.onLoadPlaylistIntoRoom}
                   onPlayTrack={props.onPlayTrack}
                   onReorderTracks={props.onReorderTracks}
-                  onSaveTrackToLocal={props.onSaveTrackToLocal}
                   onRefreshRoom={props.onRefreshRoom}
                   roomId={props.roomSnapshot.room.id}
                   roomPlaylists={props.roomSnapshot.playlists}
                   tracks={props.roomSnapshot.tracks}
-                  uploadedTracks={props.uploadedTracks}
                 />
               </div>
             ) : (

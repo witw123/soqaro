@@ -6,7 +6,6 @@ import type {
   UpdateRoomRequest
 } from "@soqaro/shared";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
-import { findRoomPlaylistTrackRecord } from "@/features/playlist/local-playlist";
 import { RoomLyricsPositionProvider, useRoomLyricsPositionMs } from "./room-lyrics-position";
 
 import { VinylAuraVisualizer } from "./VinylAuraVisualizer";
@@ -15,16 +14,13 @@ import { RoomControlHeader } from "./RoomControlHeader";
 import { RoomLyricsPanel } from "./RoomLyricsPanel";
 import { fetchProviderLyricsCached, hasWordSyncedRoomLyrics, selectRoomLyrics } from "@/features/playback/lyrics";
 import { getArtworkSourceUrl, useArtworkPalette } from "@/components/bottom-player/artwork-colors";
-import { resolvePreferredArtworkUrl } from "@/components/bottom-player/preferred-artwork";
 import { SquareAlbumCover } from "@/components/bottom-player";
 import { usePlayerStyle } from "@/features/settings/use-player-style";
-import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
 import { RoomReactionOverlay } from "./RoomReactionOverlay";
 import type { RoomSocket } from "@/lib/network/ws-client";
 
 type RoomStageProps = {
   roomSnapshot: RoomSnapshot;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   currentPlaybackPositionRef?: MutableRefObject<number>;
   currentTrack: TrackMeta | null;
   currentTrackDuration: number;
@@ -32,7 +28,6 @@ type RoomStageProps = {
   host: RoomMember | undefined;
   canDeleteRoom: boolean;
   canDisbandRoom: boolean;
-  currentSourceOwnerNickname: string | null;
   onCopyJoinCode: () => Promise<void>;
   onShareRoom: () => Promise<void>;
   onAwayRoom: () => void;
@@ -48,7 +43,6 @@ type RoomStageProps = {
 
 function RoomStageBase({
   roomSnapshot,
-  playbackBarrier,
   currentPlaybackPositionRef,
   currentTrack,
   currentTrackDuration,
@@ -56,7 +50,6 @@ function RoomStageBase({
   host,
   canDeleteRoom,
   canDisbandRoom,
-  currentSourceOwnerNickname,
   onCopyJoinCode,
   onShareRoom,
   onAwayRoom,
@@ -75,7 +68,6 @@ function RoomStageBase({
   const [translatedLyricsText, setTranslatedLyricsText] = useState<string | null>(null);
   const [romanizedLyricsText, setRomanizedLyricsText] = useState<string | null>(null);
   const [lyricsStatus, setLyricsStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [cachedArtworkUrl, setCachedArtworkUrl] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState<{ height: number; width: number } | null>(() => {
     if (typeof window === "undefined") return null;
     const viewport = window.visualViewport;
@@ -89,23 +81,13 @@ function RoomStageBase({
   const playback = roomSnapshot.room.playback;
   const playbackPositionMs = playback.positionMs;
   const playbackStartedAt = playback.startedAt;
-  const playbackStartAt = playback.startAt;
   const playbackStatus = playback.status;
   const playbackRevision = playback.playbackRevision;
-  const barrierBlocked = playbackBarrier?.blocked;
-  const barrierHoldPositionMs = playbackBarrier?.holdPositionMs;
-  const barrierResumeAtMs = playbackBarrier?.resumeAtMs;
   const playbackPositionKey = [
     playbackPositionMs,
     playbackStartedAt ?? "",
-    playbackStartAt ?? "",
     playbackStatus,
     playbackRevision
-  ].join("|");
-  const playbackBarrierKey = [
-    barrierBlocked ? "blocked" : "ready",
-    barrierHoldPositionMs ?? "",
-    barrierResumeAtMs ?? ""
   ].join("|");
   const sourceProvider =
     currentTrack?.sourceRef?.provider ??
@@ -114,13 +96,10 @@ function RoomStageBase({
       : null);
 
   const sourceTrackId = currentTrack?.sourceRef?.trackId ?? currentTrack?.id ?? null;
-  const currentTrackFileHash = currentTrack?.fileHash ?? null;
   const currentTrackLyrics = currentTrack?.lyrics?.trim() || null;
   const currentTrackTranslatedLyrics = currentTrack?.translatedLyrics?.trim() || null;
   const currentTrackRomanizedLyrics = currentTrack?.romanizedLyrics?.trim() || null;
-  const artworkUrl = resolvePreferredArtworkUrl(cachedArtworkUrl, currentTrack?.artworkUrl)
-    ?? cachedArtworkUrl
-    ?? null;
+  const artworkUrl = currentTrack?.artworkUrl?.trim() || null;
   const artworkPalette = useArtworkPalette(artworkUrl);
   const playerStyle = usePlayerStyle();
   const recordSize = ultraCompactStage
@@ -159,7 +138,6 @@ function RoomStageBase({
   useEffect(() => {
     let cancelled = false;
     if (!currentTrackId) {
-      setCachedArtworkUrl(null);
       setLyricsText(null);
       setTranslatedLyricsText(null);
       setRomanizedLyricsText(null);
@@ -168,80 +146,46 @@ function RoomStageBase({
     }
 
     setLyricsStatus("loading");
-    setLyricsText(null);
+    setLyricsText(currentTrackLyrics);
     setTranslatedLyricsText(currentTrackTranslatedLyrics);
     setRomanizedLyricsText(currentTrackRomanizedLyrics);
 
-    void (async () => {
-      let localRecord = null;
-      try {
-        localRecord = await findRoomPlaylistTrackRecord({
-          trackId: currentTrackId,
-          fileHash: currentTrackFileHash,
-          provider: sourceProvider,
-          providerTrackId: sourceTrackId
-        });
-      } catch {
-        // Storage might be unavailable
-      }
+    const hasWordSynced = hasWordSyncedRoomLyrics(currentTrackLyrics);
+    if (
+      (sourceProvider !== "netease" && sourceProvider !== "qqmusic" && sourceProvider !== "bilibili") ||
+      !sourceTrackId ||
+      (hasWordSynced && currentTrackTranslatedLyrics && currentTrackRomanizedLyrics)
+    ) {
+      setLyricsStatus(currentTrackLyrics ? "ready" : "idle");
+      return;
+    }
 
-      if (cancelled) return;
-
-      // 1. Set artwork if found in local record
-      setCachedArtworkUrl(localRecord?.artworkUrl ?? null);
-
-      // 2. Resolve lyrics
-      const localLyrics = currentTrackLyrics || localRecord?.lyrics?.trim() || null;
-      const localTranslated = currentTrackTranslatedLyrics || localRecord?.translatedLyrics?.trim() || null;
-      const localRomanized = currentTrackRomanizedLyrics || localRecord?.romanizedLyrics?.trim() || null;
-
-      if (localLyrics) {
-        setLyricsText(localLyrics);
-      }
-      if (localTranslated) {
-        setTranslatedLyricsText(localTranslated);
-      }
-      if (localRomanized) {
-        setRomanizedLyricsText(localRomanized);
-      }
-
-      const hasWordSynced = hasWordSyncedRoomLyrics(localLyrics);
-      if (
-        (sourceProvider !== "netease" && sourceProvider !== "qqmusic" && sourceProvider !== "bilibili") ||
-        !sourceTrackId ||
-        (hasWordSynced && localTranslated && localRomanized)
-      ) {
-        setLyricsStatus(localLyrics ? "ready" : "idle");
-        return;
-      }
-
-      try {
-        const response = await fetchProviderLyricsCached(sourceProvider, sourceTrackId);
-        if (!cancelled) {
-          setLyricsText(selectRoomLyrics({
-            localLyrics,
+    void fetchProviderLyricsCached(sourceProvider, sourceTrackId)
+      .then((response) => {
+        if (cancelled) return;
+        setLyricsText(
+          selectRoomLyrics({
+            localLyrics: currentTrackLyrics,
             wordSyncedLyric: response.wordSyncedLyric,
             plainLyric: response.plainLyric
-          }));
-          setTranslatedLyricsText(response.translatedLyric?.trim() || localTranslated || null);
-          setRomanizedLyricsText(response.romanizedLyric?.trim() || localRomanized || null);
-          setLyricsStatus("ready");
+          })
+        );
+        setTranslatedLyricsText(response.translatedLyric?.trim() || currentTrackTranslatedLyrics || null);
+        setRomanizedLyricsText(response.romanizedLyric?.trim() || currentTrackRomanizedLyrics || null);
+        setLyricsStatus("ready");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (currentTrackLyrics) {
+          setLyricsText(currentTrackLyrics);
         }
-      } catch {
-        if (!cancelled) {
-          if (localLyrics) {
-            setLyricsText(localLyrics);
-          }
-          setLyricsStatus(localLyrics ? "ready" : "error");
-        }
-      }
-    })();
+        setLyricsStatus(currentTrackLyrics ? "ready" : "error");
+      });
 
     return () => {
       cancelled = true;
     };
   }, [
-    currentTrackFileHash,
     currentTrackId,
     currentTrackLyrics,
     currentTrackRomanizedLyrics,
@@ -256,9 +200,7 @@ function RoomStageBase({
       currentPlaybackPositionRef={currentPlaybackPositionRef}
       currentTrackDuration={currentTrackDuration}
       isPlaying={isPlaying}
-      playbackBarrier={playbackBarrier}
       playbackPositionKey={playbackPositionKey}
-      playbackBarrierKey={playbackBarrierKey}
     >
     <section
       className={`relative flex h-auto w-full min-h-0 flex-col px-3 pb-3 ${hideRoomMetadata ? "pt-[calc(0.75rem+env(safe-area-inset-top))]" : "pt-[calc(2.25rem+env(safe-area-inset-top))]"} ${mobileControlsOnly ? "max-lg:pb-0 max-lg:pt-3" : ""} sm:px-5 md:px-8 lg:h-full ${
@@ -291,7 +233,6 @@ function RoomStageBase({
           currentTrack={currentTrack}
           currentTrackDuration={currentTrackDuration}
           isPlaying={isPlaying}
-          playbackBarrier={playbackBarrier}
           playerStyle={playerStyle}
         />
       ) : null}
@@ -318,7 +259,7 @@ function RoomStageBase({
                       <>
                         <VinylAuraVisualizer
                           accentColor={artworkPalette.accent}
-                          frozen={playbackBarrier?.blocked === true}
+                          frozen={false}
                           isPlaying={isPlaying}
                         />
                         <div
@@ -367,7 +308,7 @@ function RoomStageBase({
                         </div>
                         <VinylTonearm
                           accentColor={artworkPalette.accent}
-                          frozen={playbackBarrier?.blocked === true}
+                          frozen={false}
                           isPlaying={isPlaying}
                         />
                       </>
@@ -391,17 +332,8 @@ function RoomStageBase({
                             : "border border-surface-border bg-surface text-foreground-muted"
                         }`}
                       >
-                        {playbackBarrier?.blocked ? "缓存中" : isPlaying ? "正在播放" : "准备就绪"}
+                        {isPlaying ? "正在播放" : "准备就绪"}
                       </span>
-                      {currentSourceOwnerNickname ? (
-                        <span className="flex items-center gap-1 text-xs text-foreground-muted">
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                            <circle cx="12" cy="7" r="4" />
-                          </svg>
-                          当前音源：<span className="text-foreground">{currentSourceOwnerNickname}</span>
-                        </span>
-                      ) : null}
                     </div>
 
                     <h2
@@ -433,14 +365,14 @@ function RoomStageBase({
                   </>
                 ) : (
                   <p className="max-w-[26ch] text-center text-xs sm:text-sm leading-relaxed text-foreground-muted">
-                    从曲库添加音乐，或导入本地音频，马上开始这场协作收听。
+                    从搜索或歌单添加歌曲，开始同步收听。
                   </p>
                 )}
               </div>
 
             <ContextPositionRoomLyricsPanel
               className="max-w-[36rem]"
-              frozen={playbackBarrier?.blocked === true}
+              frozen={false}
               visibleLines={3}
               fontScale="medium"
               isPlaying={isPlaying}
@@ -487,7 +419,6 @@ function MobileRoomStagePlayer({
   currentTrack,
   currentTrackDuration,
   isPlaying,
-  playbackBarrier,
   playerStyle,
   progressMs
 }: {
@@ -496,7 +427,6 @@ function MobileRoomStagePlayer({
   currentTrack: TrackMeta | null;
   currentTrackDuration: number;
   isPlaying: boolean;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   playerStyle: ReturnType<typeof usePlayerStyle>;
   progressMs: number;
 }) {
@@ -506,7 +436,7 @@ function MobileRoomStagePlayer({
   const progressPercent = currentTrackDuration > 0
     ? Math.round((boundedProgressMs / currentTrackDuration) * 100)
     : 0;
-  const playbackLabel = playbackBarrier?.blocked ? "缓存中" : isPlaying ? "正在播放" : "准备就绪";
+  const playbackLabel = isPlaying ? "正在播放" : "准备就绪";
 
   return <div className="relative z-20 flex min-h-[22rem] flex-1 flex-col items-center justify-center px-5 pb-7 pt-4 text-center lg:hidden" data-room-mobile-player="true">
     <div className="relative flex w-full max-w-[22rem] flex-col items-center">

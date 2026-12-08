@@ -9,7 +9,6 @@ export {
   resolvePresenceRepairAction,
   resolveRoomRealtimeSnapshotInputs,
   resolveRoomSnapshotWatchdogAction,
-  shouldAcceptIncomingPeerSignal,
   shouldExitRoomOnSnapshotMissing,
   shouldResubscribeAfterPresenceOutcome,
   shouldResyncSnapshotForPlaybackPatch

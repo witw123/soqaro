@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   AuthSession,
   NeteaseAccountStatus,
@@ -117,19 +118,23 @@ type ProviderSourcePanelProps<TrackT extends ProviderTrackCandidate> = {
   activeSession: AuthSession | null;
   onImportTrack?: (track: TrackT) => Promise<void>;
   mode?: "full" | "account";
+  onAccountChange?: (connected: boolean) => void;
 };
 
 function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT extends ProviderAccountLike>({
   adapter,
   activeSession,
   onImportTrack,
-  mode = "full"
+  mode = "full",
+  onAccountChange
 }: {
   adapter: ProviderSourceAdapter<TrackT, AccountT>;
   activeSession: AuthSession | null;
   onImportTrack?: (track: TrackT) => Promise<void>;
   mode?: "full" | "account";
+  onAccountChange?: (connected: boolean) => void;
 }) {
+  const queryClient = useQueryClient();
   const [account, setAccount] = useState<ProviderAccountLike | null>(null);
   const [qrSession, setQrSession] = useState<{
     attemptId: string;
@@ -179,6 +184,11 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
         if (cancelled) return;
         if (status.status === "connected" && status.account) {
           setAccount(status.account);
+          queryClient.setQueryData(
+            ["provider-account", activeSession.userId, adapter.cachedProvider],
+            status.account
+          );
+          onAccountChange?.(true);
           setQrSession(null);
           setErrorMessage(null);
           setPendingAction(null);
@@ -210,7 +220,7 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [activeSession, qrSession, adapter]);
+  }, [activeSession, qrSession, adapter, queryClient, onAccountChange]);
 
   if (!activeSession) {
     return null;
@@ -265,6 +275,11 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
     try {
       await adapter.api.disconnect();
       setAccount(adapter.disconnectedAccount);
+      queryClient.setQueryData(
+        ["provider-account", activeSession.userId, adapter.cachedProvider],
+        adapter.disconnectedAccount
+      );
+      onAccountChange?.(false);
       setResults([]);
     } catch (error) {
       setErrorMessage(toProviderErrorMessage(adapter, error));

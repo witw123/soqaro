@@ -15,10 +15,7 @@ function createBroadcaster() {
   return { instanceId: "instance-a" };
 }
 
-function createSocket(
-  data: Record<string, unknown>,
-  id = "socket-1"
-) {
+function createSocket(data: Record<string, unknown>, id = "socket-1") {
   return { id, data } as never;
 }
 
@@ -28,7 +25,7 @@ describe("RoomSessionLeaseService", () => {
     redis.claimJsonLease.mockResolvedValue({ socketId: "socket-0", fenceToken: "old" });
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    const previous = await lease.claim("room-1", "session-1", "peer-1", "socket-1", "fence-1");
+    const previous = await lease.claim("room-1", "session-1", "socket-1", "fence-1");
 
     expect(previous).toEqual({ socketId: "socket-0", fenceToken: "old" });
     expect(redis.claimJsonLease).toHaveBeenCalledWith(
@@ -37,7 +34,6 @@ describe("RoomSessionLeaseService", () => {
         instanceId: "instance-a",
         roomId: "room-1",
         sessionId: "session-1",
-        peerId: "peer-1",
         socketId: "socket-1",
         fenceToken: "fence-1"
       },
@@ -57,8 +53,7 @@ describe("RoomSessionLeaseService", () => {
     redis.claimJsonLease.mockResolvedValue(null);
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.claim("room-1", "session-1", "peer-1", "socket-1", "fence-1"))
-      .resolves.toBeNull();
+    await expect(lease.claim("room-1", "session-1", "socket-1", "fence-1")).resolves.toBeNull();
 
     expect(redis.acquireLock).toHaveBeenCalledWith("soqaro:lock:room:room-1", 30_000);
     expect(redis.releaseLock).toHaveBeenCalledWith("soqaro:lock:room:room-1", "lock-token");
@@ -69,7 +64,7 @@ describe("RoomSessionLeaseService", () => {
     redis.claimJsonLease.mockRejectedValue(new Error("down"));
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.claim("room-1", "session-1", "peer-1", "socket-1", "fence-1")).resolves.toBeNull();
+    await expect(lease.claim("room-1", "session-1", "socket-1", "fence-1")).resolves.toBeNull();
   });
 
   it("accepts a socket that owns the current lease", async () => {
@@ -77,19 +72,26 @@ describe("RoomSessionLeaseService", () => {
     redis.getJson.mockResolvedValue({ socketId: "socket-1", fenceToken: "fence-1" });
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.assert(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      sessionFenceToken: "fence-1"
-    }))).resolves.toBeUndefined();
+    await expect(
+      lease.assert(
+        createSocket({
+          roomId: "room-1",
+          sessionId: "session-1",
+          sessionFenceToken: "fence-1"
+        })
+      )
+    ).resolves.toBeUndefined();
   });
 
   it("coalesces and briefly caches repeated ownership checks for one socket", async () => {
     const redis = createRedis();
     let resolveLease!: (value: { socketId: string; fenceToken: string }) => void;
-    redis.getJson.mockImplementation(() => new Promise((resolve) => {
-      resolveLease = resolve;
-    }));
+    redis.getJson.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLease = resolve;
+        })
+    );
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
     const socket = createSocket({
       roomId: "room-1",
@@ -111,9 +113,12 @@ describe("RoomSessionLeaseService", () => {
     const redis = createRedis();
     let resolveLease!: (value: { socketId: string; fenceToken: string }) => void;
     redis.getJson
-      .mockImplementationOnce(() => new Promise((resolve) => {
-        resolveLease = resolve;
-      }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLease = resolve;
+          })
+      )
       .mockResolvedValueOnce({ socketId: "socket-2", fenceToken: "fence-2" });
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
     const socket = createSocket({
@@ -136,11 +141,15 @@ describe("RoomSessionLeaseService", () => {
     redis.getJson.mockResolvedValue({ socketId: "socket-2", fenceToken: "fence-2" });
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.assert(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      sessionFenceToken: "fence-1"
-    }))).rejects.toBeInstanceOf(WsException);
+    await expect(
+      lease.assert(
+        createSocket({
+          roomId: "room-1",
+          sessionId: "session-1",
+          sessionFenceToken: "fence-1"
+        })
+      )
+    ).rejects.toBeInstanceOf(WsException);
   });
 
   it("does not fail an assert when Redis is temporarily down", async () => {
@@ -148,11 +157,15 @@ describe("RoomSessionLeaseService", () => {
     redis.getJson.mockRejectedValue(new Error("down"));
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.assert(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      sessionFenceToken: "fence-1"
-    }))).resolves.toBeUndefined();
+    await expect(
+      lease.assert(
+        createSocket({
+          roomId: "room-1",
+          sessionId: "session-1",
+          sessionFenceToken: "fence-1"
+        })
+      )
+    ).resolves.toBeUndefined();
   });
 
   it("renews the lease with the broadcasting instance identity", async () => {
@@ -160,19 +173,21 @@ describe("RoomSessionLeaseService", () => {
     redis.renewJsonLeaseIfValue.mockResolvedValue(true);
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.renew(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      peerId: "peer-1",
-      sessionFenceToken: "fence-1"
-    }))).resolves.toBe(true);
+    await expect(
+      lease.renew(
+        createSocket({
+          roomId: "room-1",
+          sessionId: "session-1",
+          sessionFenceToken: "fence-1"
+        })
+      )
+    ).resolves.toBe(true);
     expect(redis.renewJsonLeaseIfValue).toHaveBeenCalledWith(
       "soqaro:realtime-session:room-1:session-1",
       {
         instanceId: "instance-a",
         roomId: "room-1",
         sessionId: "session-1",
-        peerId: "peer-1",
         socketId: "socket-1",
         fenceToken: "fence-1"
       },
@@ -185,12 +200,15 @@ describe("RoomSessionLeaseService", () => {
     redis.renewJsonLeaseIfValue.mockRejectedValue(new Error("down"));
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.renew(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      peerId: "peer-1",
-      sessionFenceToken: "fence-1"
-    }))).resolves.toBe(true);
+    await expect(
+      lease.renew(
+        createSocket({
+          roomId: "room-1",
+          sessionId: "session-1",
+          sessionFenceToken: "fence-1"
+        })
+      )
+    ).resolves.toBe(true);
   });
 
   it("releases the lease only when the socket carries a fence token", async () => {
@@ -201,19 +219,19 @@ describe("RoomSessionLeaseService", () => {
     await lease.release(createSocket({}));
     expect(redis.deleteJsonIfValue).not.toHaveBeenCalled();
 
-    await lease.release(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      peerId: "peer-1",
-      sessionFenceToken: "fence-1"
-    }));
+    await lease.release(
+      createSocket({
+        roomId: "room-1",
+        sessionId: "session-1",
+        sessionFenceToken: "fence-1"
+      })
+    );
     expect(redis.deleteJsonIfValue).toHaveBeenCalledWith(
       "soqaro:realtime-session:room-1:session-1",
       {
         instanceId: "instance-a",
         roomId: "room-1",
         sessionId: "session-1",
-        peerId: "peer-1",
         socketId: "socket-1",
         fenceToken: "fence-1"
       }
@@ -225,8 +243,12 @@ describe("RoomSessionLeaseService", () => {
     redis.getJson.mockResolvedValue({ socketId: "socket-1", fenceToken: "fence-1" });
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.belongsTo("room-1", "session-1", { socketId: "socket-1" })).resolves.toBe(true);
-    await expect(lease.belongsTo("room-1", "session-1", { socketId: "socket-2" })).resolves.toBe(false);
+    await expect(lease.belongsTo("room-1", "session-1", { socketId: "socket-1" })).resolves.toBe(
+      true
+    );
+    await expect(lease.belongsTo("room-1", "session-1", { socketId: "socket-2" })).resolves.toBe(
+      false
+    );
   });
 
   it("returns true when no lease exists", async () => {
@@ -234,12 +256,18 @@ describe("RoomSessionLeaseService", () => {
     redis.getJson.mockResolvedValue(null);
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.belongsTo("room-1", "session-1", { socketId: "socket-1" })).resolves.toBe(true);
-    await expect(lease.socketOwnsLease(createSocket({
-      roomId: "room-1",
-      sessionId: "session-1",
-      sessionFenceToken: "fence-1"
-    }))).resolves.toBe(true);
+    await expect(lease.belongsTo("room-1", "session-1", { socketId: "socket-1" })).resolves.toBe(
+      true
+    );
+    await expect(
+      lease.socketOwnsLease(
+        createSocket({
+          roomId: "room-1",
+          sessionId: "session-1",
+          sessionFenceToken: "fence-1"
+        })
+      )
+    ).resolves.toBe(true);
   });
 
   it("deletes the lease only with a complete expected identity", async () => {
@@ -247,12 +275,15 @@ describe("RoomSessionLeaseService", () => {
     redis.deleteJsonIfValue.mockResolvedValue(true);
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
-    await expect(lease.delete("room-1", "session-1", { peerId: "peer-1" })).resolves.toBe(false);
-    await expect(lease.delete("room-1", "session-1", {
-      peerId: "peer-1",
-      socketId: "socket-1",
-      fenceToken: "fence-1"
-    })).resolves.toBe(true);
+    await expect(lease.delete("room-1", "session-1", { socketId: "socket-1" })).resolves.toBe(
+      false
+    );
+    await expect(
+      lease.delete("room-1", "session-1", {
+        socketId: "socket-1",
+        fenceToken: "fence-1"
+      })
+    ).resolves.toBe(true);
   });
 
   it("rolls back the lease to previous owner when previousLease exists", async () => {
@@ -264,13 +295,11 @@ describe("RoomSessionLeaseService", () => {
       instanceId: "instance-a",
       roomId: "room-1",
       sessionId: "session-1",
-      peerId: "peer-0",
       socketId: "socket-0",
       fenceToken: "fence-0"
     };
 
     const currentClaim = {
-      peerId: "peer-1",
       socketId: "socket-1",
       fenceToken: "fence-1"
     };
@@ -285,7 +314,6 @@ describe("RoomSessionLeaseService", () => {
         instanceId: "instance-a",
         roomId: "room-1",
         sessionId: "session-1",
-        peerId: "peer-1",
         socketId: "socket-1",
         fenceToken: "fence-1"
       },
@@ -300,14 +328,11 @@ describe("RoomSessionLeaseService", () => {
     const lease = new RoomSessionLeaseService(redis as never, createBroadcaster() as never);
 
     const currentClaim = {
-      peerId: "peer-1",
       socketId: "socket-1",
       fenceToken: "fence-1"
     };
 
-    await expect(
-      lease.rollback("room-1", "session-1", null, currentClaim)
-    ).resolves.toBe(true);
+    await expect(lease.rollback("room-1", "session-1", null, currentClaim)).resolves.toBe(true);
 
     expect(redis.deleteJsonIfValue).toHaveBeenCalledWith(
       "soqaro:realtime-session:room-1:session-1",
@@ -315,7 +340,6 @@ describe("RoomSessionLeaseService", () => {
         instanceId: "instance-a",
         roomId: "room-1",
         sessionId: "session-1",
-        peerId: "peer-1",
         socketId: "socket-1",
         fenceToken: "fence-1"
       }
@@ -329,7 +353,6 @@ describe("RoomSessionLeaseService", () => {
     const socket = createSocket({
       roomId: "room-1",
       sessionId: "session-1",
-      peerId: "peer-1",
       sessionFenceToken: "fence-1"
     });
 

@@ -1,7 +1,6 @@
-import { Body, BadRequestException, Controller, Delete, Get, Headers, Ip, Query, Patch, Param, Post, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Headers, Ip, Query, Patch, Param, Post, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import {
   batchDeleteTracksRequestSchema,
-  computeAssetId,
   createRoomRequestSchema,
   createRoomSongRequestSchema,
   joinRoomRequestSchema,
@@ -9,15 +8,12 @@ import {
   insertRadioAutopilotNextTrackRequestSchema,
   registerTrackRequestSchema,
   registerTracksRequestSchema,
-  prepareTrackAssetRequestSchema,
   reorderTracksRequestSchema,
-  reportTrackAssetUnavailableRequestSchema,
   updateRoomMemberPermissionsRequestSchema,
   updateRadioAutopilotRequestSchema,
   updateRoomRequestSchema,
   type BatchDeleteTracksRequest,
   type Playlist,
-  type PrepareTrackAssetRequest,
   type RegisterTrackRequest,
   type RegisterTracksRequest,
   type RoomJoinResponse,
@@ -356,7 +352,6 @@ export class RoomController {
       { name: "user", value: userId }
     ], { limit: 1200, windowMs: 10 * 60 * 1000 });
     const payload = parseRequestBody(registerTrackRequestSchema, body);
-    await this.validateTrackAssets(payload);
     const track = await this.roomService.registerTrack(roomId, userId, {
       ...payload,
       ownerSessionId: payload.ownerSessionId ?? userId,
@@ -478,7 +473,6 @@ export class RoomController {
       { name: "user", value: userId }
     ], { limit: 1200, windowMs: 10 * 60 * 1000 });
     const payload = parseRequestBody(registerTracksRequestSchema, body);
-    await Promise.all(payload.tracks.map((track) => this.validateTrackAssets(track)));
     const tracks = await this.roomService.registerTracks(roomId, userId, payload.tracks.map((track) => ({
       ...track,
       ownerSessionId: track.ownerSessionId ?? userId,
@@ -488,91 +482,6 @@ export class RoomController {
     return tracks;
   }
 
-  @Post(":roomId/tracks/:trackId/asset")
-  async prepareTrackAsset(
-    @Param("roomId") roomId: string,
-    @Param("trackId") trackId: string,
-    @Body() body: unknown,
-    @Headers("x-session-token") sessionToken: string | undefined,
-    @Ip() ipAddress?: string
-  ) {
-    const userId = await this.getCurrentUserId(sessionToken);
-    await this.abuseProtection?.enforce("room:track-write", [
-      { name: "ip", value: ipAddress },
-      { name: "user", value: userId }
-    ], { limit: 1200, windowMs: 10 * 60 * 1000 });
-    const payload = parseRequestBody(prepareTrackAssetRequestSchema, body);
-    if (payload.trackId !== trackId) {
-      throw new BadRequestException("Track ID in path does not match request body.");
-    }
-    await this.validateTrackAssets(payload);
-    const result = await this.roomService.prepareTrackAsset(roomId, userId, payload);
-    await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
-    if (result.playbackChanged && result.playback) {
-      this.roomRealtimePublisher.emitPlaybackPatch(roomId, result.playback, result.roomRevision);
-    }
-    this.roomRealtimePublisher.emitTrackAssetReady(roomId, {
-      trackId: result.track.id,
-      fileHash: result.track.fileHash,
-      assetId: result.track.playbackAsset!.assetId,
-      roomRevision: result.roomRevision
-    });
-    return result.track;
-  }
-
-  @Post(":roomId/tracks/:trackId/asset/unavailable")
-  async reportTrackAssetUnavailable(
-    @Param("roomId") roomId: string,
-    @Param("trackId") trackId: string,
-    @Body() body: unknown,
-    @Headers("x-session-token") sessionToken: string | undefined,
-    @Ip() ipAddress?: string
-  ) {
-    const userId = await this.getCurrentUserId(sessionToken);
-    await this.abuseProtection?.enforce("room:track-write", [
-      { name: "ip", value: ipAddress },
-      { name: "user", value: userId }
-    ], { limit: 1200, windowMs: 10 * 60 * 1000 });
-    const payload = parseRequestBody(reportTrackAssetUnavailableRequestSchema, body);
-    if (payload.trackId !== trackId) {
-      throw new BadRequestException("Track ID in path does not match request body.");
-    }
-    const result = await this.roomService.reportTrackAssetUnavailable(roomId, userId, payload);
-    if (result.playbackChanged) {
-      this.roomRealtimePublisher.emitPlaybackPatch(roomId, result.playback, result.roomRevision);
-    }
-    this.roomRealtimePublisher.emitTrackAssetUnavailable(roomId, {
-      trackId: result.track.id,
-      reason: result.reason,
-      roomRevision: result.roomRevision
-    });
-    return { ok: true, trackId: result.track.id, reason: result.reason };
-  }
-
-  private async validateTrackAssets(payload: RegisterTrackRequest | PrepareTrackAssetRequest) {
-    if (!payload.originalAsset || !payload.playbackAsset) {
-      throw new BadRequestException("P2P v4 tracks require original and playback assets.");
-    }
-    if (
-      payload.originalAsset.fileHash !== payload.fileHash ||
-      payload.playbackAsset.sourceFileHash !== payload.fileHash
-    ) {
-      throw new BadRequestException("Track asset source hashes do not match the registered file.");
-    }
-    const { assetId: originalAssetId, ...originalManifest } = payload.originalAsset;
-    const { assetId: playbackAssetId, ...playbackManifest } = payload.playbackAsset;
-    const [expectedOriginalAssetId, expectedPlaybackAssetId] = await Promise.all([
-      computeAssetId(originalManifest),
-      computeAssetId(playbackManifest)
-    ]);
-    if (
-      originalAssetId !== expectedOriginalAssetId ||
-      playbackAssetId !== expectedPlaybackAssetId
-    ) {
-      throw new BadRequestException("Track asset ids do not match their canonical manifests.");
-    }
-  }
-
   @Delete(":roomId/tracks/:trackId")
   async deleteTrack(
     @Param("roomId") roomId: string,
@@ -580,24 +489,9 @@ export class RoomController {
     @Headers("x-session-token") sessionToken: string | undefined
   ) {
     const userId = await this.getCurrentUserId(sessionToken);
-    const getRoomSnapshot = this.roomService.getRoomSnapshot;
-    const beforeSnapshot = typeof getRoomSnapshot === "function"
-      ? await getRoomSnapshot.call(this.roomService, roomId, []).catch(() => null)
-      : null;
-    const deletedTrack = beforeSnapshot?.tracks.find((track) => track.id === trackId);
     const result = await this.roomService.removeTrack(roomId, userId, trackId);
     await this.playlistService.removeTrackFromPlaylists(trackId);
-    const librarySnapshot = await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
-    if (deletedTrack) {
-      this.roomRealtimePublisher.emitTrackDeleted(roomId, {
-        trackId,
-        fileHash: deletedTrack.fileHash,
-        originalAssetId: deletedTrack.originalAsset?.assetId ?? null,
-        playbackAssetId: deletedTrack.playbackAsset?.assetId ?? null,
-        roomRevision: librarySnapshot?.room.roomRevision ?? (beforeSnapshot?.room.roomRevision ?? 0) + 1,
-        deletedAt: new Date().toISOString()
-      });
-    }
+    await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
     return result;
   }
 
@@ -614,29 +508,13 @@ export class RoomController {
       { name: "user", value: userId }
     ], { limit: 1200, windowMs: 10 * 60 * 1000 });
     const payload = parseRequestBody(batchDeleteTracksRequestSchema, body);
-    const getRoomSnapshot = this.roomService.getRoomSnapshot;
-    const beforeSnapshot = typeof getRoomSnapshot === "function"
-      ? await getRoomSnapshot.call(this.roomService, roomId, []).catch(() => null)
-      : null;
     const result = await this.roomService.removeTracks(roomId, userId, payload.trackIds);
     await Promise.all(
       result.deletedTrackIds.map((trackId) =>
         this.playlistService.removeTrackFromPlaylists(trackId).catch(() => undefined)
       )
     );
-    const librarySnapshot = await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
-    const now = new Date().toISOString();
-    const revision = librarySnapshot?.room.roomRevision ?? (beforeSnapshot?.room.roomRevision ?? 0) + 1;
-    for (const track of result.deletedTracks) {
-      this.roomRealtimePublisher.emitTrackDeleted(roomId, {
-        trackId: track.id,
-        fileHash: track.fileHash,
-        originalAssetId: track.originalAsset?.assetId ?? null,
-        playbackAssetId: track.playbackAsset?.assetId ?? null,
-        roomRevision: revision,
-        deletedAt: now
-      });
-    }
+    await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
     return { ok: true, deletedTrackIds: result.deletedTrackIds };
   }
 

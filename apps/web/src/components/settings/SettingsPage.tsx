@@ -10,12 +10,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Globe,
-  HardDrive,
   Info,
   Layout,
   PlayCircle,
   Search,
+  Shield,
   Sliders,
   X
 } from "lucide-react";
@@ -23,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomLayoutEditor } from "./CustomLayoutEditor";
-import { LocalStorageManagementCard } from "./LocalStorageSettingsSection";
 import { AboutSettingsSection } from "./AboutSettingsSection";
 import { SettingRow, SettingsSection } from "./SettingRow";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
@@ -56,19 +54,12 @@ import {
   type NotificationPermissionState
 } from "@/features/playback/system-notifications";
 import { isCapacitorRuntime, isTauriRuntime } from "@/lib/desktop/tauri";
-import {
-  getLocalAudioStorageState,
-  requestLocalAudioDirectoryPermission,
-  type LocalAudioStorageState
-} from "@/features/library/local-audio-storage";
-import { checkAnyProviderAccountBound } from "@/features/playback/provider-account-guard";
 
 export type SettingsCategoryId =
   | "general"
   | "playback"
   | "appearance"
-  | "network"
-  | "storage"
+  | "privacy"
   | "about";
 
 interface SettingsCategoryConfig {
@@ -99,7 +90,7 @@ const SETTINGS_CATEGORIES: SettingsCategoryConfig[] = [
   {
     id: "playback",
     label: "播放策略",
-    description: "音量、音质、播放模式与缓存规则",
+    description: "音量、音质与播放模式偏好",
     icon: (props) => <PlayCircle size={16} {...props} />
   },
   {
@@ -109,16 +100,10 @@ const SETTINGS_CATEGORIES: SettingsCategoryConfig[] = [
     icon: (props) => <Layout size={16} {...props} />
   },
   {
-    id: "network",
-    label: "网络与P2P",
-    description: "本地目录授权与个性化推荐画像",
-    icon: (props) => <Globe size={16} {...props} />
-  },
-  {
-    id: "storage",
-    label: "存储管理",
-    description: "本地曲库、缓存占用统计与数据清理",
-    icon: (props) => <HardDrive size={16} {...props} />
+    id: "privacy",
+    label: "隐私与推荐",
+    description: "个性化推荐画像与屏蔽管理",
+    icon: (props) => <Shield size={16} {...props} />
   },
   {
     id: "about",
@@ -160,7 +145,6 @@ export function SettingsPage() {
   });
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermissionState>("default");
   const [showNotificationHelp, setShowNotificationHelp] = useState(false);
-  const [directoryState, setDirectoryState] = useState<LocalAudioStorageState | null>(null);
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>("general");
   const [searchQuery, setSearchQuery] = useState("");
@@ -177,12 +161,6 @@ export function SettingsPage() {
   const refreshPermissions = useCallback(async () => {
     const state = await queryNotificationPermissionState();
     setNotificationPermission(state);
-    try {
-      const storageState = await getLocalAudioStorageState();
-      setDirectoryState(storageState);
-    } catch {
-      // Ignored
-    }
   }, []);
 
   useEffect(() => {
@@ -227,7 +205,7 @@ export function SettingsPage() {
   const resetSettings = useCallback(() => {
     setConfirmAction({
       title: "恢复默认设置",
-      description: "确定要恢复默认设置吗？本地歌曲和歌单不会被删除。",
+      description: "确定要恢复默认设置吗？您的歌单和收藏不会被删除。",
       confirmLabel: "恢复默认",
       destructive: true,
       onConfirm: () => {
@@ -607,10 +585,10 @@ export function SettingsPage() {
       categoryId: "general",
       sectionTitle: "界面与外观偏好",
       label: "恢复默认设置",
-      description: "只重置界面和播放偏好，不删除本地歌曲。",
+      description: "只重置界面和播放偏好，不影响歌单与收藏。",
       keywords: ["恢复默认", "重置设置", "还原", "初始化", "reset"],
       render: () => (
-        <SettingRow key="resetDefault" label="恢复默认设置" description="只重置界面和播放偏好，不删除本地歌曲。">
+        <SettingRow key="resetDefault" label="恢复默认设置" description="只重置界面和播放偏好，不影响歌单与收藏。">
           <Button onClick={resetSettings} size="sm" type="button" variant="outline">
             恢复默认
           </Button>
@@ -756,10 +734,10 @@ export function SettingsPage() {
       categoryId: "general",
       sectionTitle: "系统通知与推送",
       label: "房间曲库更新通知",
-      description: "房间内其他成员上传或添加新歌曲到共享曲库时，弹出系统 Toast 提醒。",
+      description: "房间内其他成员添加新歌曲到共享曲库时，弹出系统 Toast 提醒。",
       keywords: ["曲库更新", "曲库通知", "新歌提醒", "library notification"],
       render: () => (
-        <SettingRow key="roomLibraryNotification" label="房间曲库更新通知" description="房间内其他成员上传或添加新歌曲到共享曲库时，弹出系统 Toast 提醒。">
+        <SettingRow key="roomLibraryNotification" label="房间曲库更新通知" description="房间内其他成员添加新歌曲到共享曲库时，弹出系统 Toast 提醒。">
           <Toggle
             checked={settings.playback.roomLibraryNotification}
             label="房间曲库更新通知"
@@ -868,10 +846,10 @@ export function SettingsPage() {
       categoryId: "playback",
       sectionTitle: "音频与控制偏好",
       label: "首选音质",
-      description: "仅支持调整网易云音乐与 QQ 音乐接口下载音质；无权限或曲目缺少高规格时自动回退。",
+      description: "网易云音乐与 QQ 音乐拉流音质；无权限或曲目缺少高规格时自动回退。",
       keywords: ["音质", "比特率", "无损", "flac", "hires", "128k", "320k", "audio quality"],
       render: () => (
-        <SettingRow key="preferredAudioQuality" label="首选音质" description="仅支持调整网易云音乐与 QQ 音乐接口下载音质；无权限或曲目缺少高规格时自动回退。">
+        <SettingRow key="preferredAudioQuality" label="首选音质" description="网易云音乐与 QQ 音乐拉流音质；无权限或曲目缺少高规格时自动回退。">
           <select
             aria-label="首选音质"
             className="h-8 min-w-40 rounded-md border border-surface-border bg-surface px-2.5 text-xs text-foreground outline-none focus:border-accent"
@@ -884,23 +862,6 @@ export function SettingsPage() {
             <option value="lossless">无损 (FLAC)</option>
             <option value="hires">Hi-Res (高解析)</option>
           </select>
-        </SettingRow>
-      )
-    },
-    {
-      id: "loudnessNormalization",
-      categoryId: "playback",
-      sectionTitle: "音频与控制偏好",
-      label: "响度均衡",
-      description: "自动平衡不同歌曲的主观响度，仅影响当前设备。",
-      keywords: ["响度均衡", "响度", "音量平衡", "动态范围", "loudness", "normalize"],
-      render: () => (
-        <SettingRow key="loudnessNormalization" label="响度均衡" description="自动平衡不同歌曲的主观响度，仅影响当前设备。">
-          <Toggle
-            checked={settings.playback.loudnessNormalization}
-            label="响度均衡"
-            onChange={(checked) => patchSettings({ playback: { loudnessNormalization: checked } })}
-          />
         </SettingRow>
       )
     },
@@ -973,14 +934,14 @@ export function SettingsPage() {
     {
       id: "localPlaybackMode",
       categoryId: "playback",
-      sectionTitle: "播放方式与缓存规则",
-      label: "本地歌单播放方式",
-      description: "仅影响主页和本地歌单播放器。",
+      sectionTitle: "播放方式",
+      label: "歌单播放方式",
+      description: "仅影响歌单与个人播放器。",
       keywords: ["播放方式", "播放模式", "列表循环", "随机播放", "单曲循环", "playback mode"],
       render: () => (
-        <SettingRow key="localPlaybackMode" label="本地歌单播放方式" description="仅影响主页和本地歌单播放器。">
+        <SettingRow key="localPlaybackMode" label="歌单播放方式" description="仅影响歌单与个人播放器。">
           <select
-            aria-label="本地歌单播放方式"
+            aria-label="歌单播放方式"
             className="h-8 min-w-32 rounded-md border border-surface-border bg-surface px-2.5 text-xs text-foreground outline-none focus:border-accent"
             onChange={(event) => patchSettings({ playback: { localPlaybackMode: event.target.value as PlaybackMode } })}
             value={settings.playback.localPlaybackMode}
@@ -989,99 +950,6 @@ export function SettingsPage() {
               <option key={mode} value={mode}>{label}</option>
             ))}
           </select>
-        </SettingRow>
-      )
-    },
-    {
-      id: "fullyCachedPlayback",
-      categoryId: "playback",
-      sectionTitle: "播放方式与缓存规则",
-      label: "平台歌曲缓存播放",
-      description: "播放未预置 OPS 资产或房间中的网易云/QQ 音乐歌曲时，自动通过绑定的平台账号缓存到本地播放。开启需至少绑定一个平台账号；与仅流式播放互斥。",
-      keywords: ["缓存播放", "第三方", "网易云", "qq音乐", "平台账号", "cache playback", "平台歌曲缓存"],
-      render: () => (
-        <SettingRow
-          key="fullyCachedPlayback"
-          label="平台歌曲缓存播放"
-          description="播放未预置 OPS 资产或房间中的网易云/QQ 音乐歌曲时，自动通过绑定的平台账号缓存到本地播放。开启需至少绑定一个平台账号；与仅流式播放互斥。"
-        >
-          <Toggle
-            checked={settings.playback.fullyCachedPlayback}
-            label="平台歌曲缓存播放"
-            onChange={async (checked) => {
-              if (checked) {
-                const status = await checkAnyProviderAccountBound();
-                if (!status.bound) {
-                  setConfirmAction({
-                    title: "未绑定平台账号",
-                    description: "开启缓存播放必须先绑定网易云音乐或 QQ 音乐账号。请前往「我的页 → 平台账号」完成绑定。",
-                    confirmLabel: "知道了",
-                    hideCancel: true,
-                    destructive: false,
-                    onConfirm: () => setConfirmAction(null)
-                  });
-                  return;
-                }
-                patchSettings({
-                  playback: {
-                    fullyCachedPlayback: true,
-                    streamingOnlyPlayback: false
-                  }
-                });
-              } else {
-                patchSettings({ playback: { fullyCachedPlayback: false } });
-              }
-            }}
-          />
-        </SettingRow>
-      )
-    },
-    {
-      id: "preventOfflineAutoLoad",
-      categoryId: "playback",
-      sectionTitle: "播放方式与缓存规则",
-      label: "禁止离线自动缓存",
-      description: "房间成员离线时不从网易云或 QQ 音乐下载歌曲；已有本地缓存仍可播放。",
-      keywords: ["禁止缓存", "离线缓存", "自动下载", "offline cache"],
-      render: () => (
-        <SettingRow
-          key="preventOfflineAutoLoad"
-          label="禁止离线自动缓存"
-          description="房间成员离线时不从网易云或 QQ 音乐下载歌曲；已有本地缓存仍可播放。"
-        >
-          <Toggle
-            checked={settings.playback.preventOfflineAutoLoad}
-            label="禁止离线自动缓存"
-            onChange={(checked) => patchSettings({ playback: { preventOfflineAutoLoad: checked } })}
-          />
-        </SettingRow>
-      )
-    },
-    {
-      id: "streamingOnlyPlayback",
-      categoryId: "playback",
-      sectionTitle: "播放方式与缓存规则",
-      label: "房间仅流式播放",
-      description: "房间歌曲不读取本机音频或平台缓存，始终使用实时流式播放，并停用离线自动缓存。",
-      keywords: ["流式播放", "实时播放", "仅流式", "stream only"],
-      render: () => (
-        <SettingRow
-          key="streamingOnlyPlayback"
-          label="房间仅流式播放"
-          description="房间歌曲不读取本机音频或平台缓存，始终使用实时流式播放，并停用离线自动缓存。"
-        >
-          <Toggle
-            checked={settings.playback.streamingOnlyPlayback}
-            label="房间仅流式播放"
-            onChange={(checked) =>
-              patchSettings({
-                playback: {
-                  streamingOnlyPlayback: checked,
-                  ...(checked ? { fullyCachedPlayback: false } : {})
-                }
-              })
-            }
-          />
         </SettingRow>
       )
     },
@@ -1169,68 +1037,19 @@ export function SettingsPage() {
       )
     },
 
-    // ---------------- 网络与P2P (network) ----------------
-    ...(directoryState?.directoryName
-      ? [
-          {
-            id: "directoryPermission",
-            categoryId: "network" as const,
-            sectionTitle: "本地曲库授权",
-            label: "本地曲库目录权限",
-            description: `已选目录 “${directoryState.directoryName}” 的浏览器读写授权。`,
-            keywords: ["本地曲库", "目录权限", "文件授权", "文件夹", "directory permission", "local audio"],
-            render: () => (
-              <SettingRow
-                key="directoryPermission"
-                label="本地曲库目录权限"
-                description={`已选目录 “${directoryState.directoryName}” 的浏览器读写授权。`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium border ${
-                      directoryState.permission === "granted"
-                        ? "bg-green-500/10 text-green-400 border-green-500/20"
-                        : "bg-amber-500/10 text-amber-300 border-amber-500/20"
-                    }`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        directoryState.permission === "granted" ? "bg-green-400" : "bg-amber-400"
-                      }`}
-                    />
-                    {directoryState.permission === "granted" ? "正常读写" : "待确认恢复"}
-                  </span>
-                  {directoryState.permission !== "granted" ? (
-                    <Button
-                      onClick={async () => {
-                        await requestLocalAudioDirectoryPermission();
-                        await refreshPermissions();
-                      }}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      恢复授权
-                    </Button>
-                  ) : null}
-                </div>
-              </SettingRow>
-            )
-          }
-        ]
-      : []),
+    // ---------------- 隐私与推荐 (privacy) ----------------
     {
       id: "listeningProfile",
-      categoryId: "network",
+      categoryId: "privacy",
       sectionTitle: "隐私与画像数据",
       label: "重置听歌画像",
-      description: "清除当前账号在 Soqaro 内产生的品味与推荐反馈，不会删除歌曲、收藏或缓存。",
+      description: "清除当前账号在 Soqaro 内产生的品味与推荐反馈，不会删除歌单或收藏。",
       keywords: ["重置画像", "听歌画像", "推荐画像", "算法模型", "品味", "reset profile"],
       render: () => (
         <SettingRow
           key="listeningProfile"
           label="重置听歌画像"
-          description="清除当前账号在 Soqaro 内产生的品味与推荐反馈，不会删除歌曲、收藏或缓存。"
+          description="清除当前账号在 Soqaro 内产生的品味与推荐反馈，不会删除歌单或收藏。"
         >
           <Button onClick={() => void resetListeningProfile()} size="sm" type="button" variant="outline">
             重置画像
@@ -1242,7 +1061,7 @@ export function SettingsPage() {
       ? [
           {
             id: "recommendationExclusions",
-            categoryId: "network" as const,
+            categoryId: "privacy" as const,
             sectionTitle: "隐私与画像数据",
             label: "已排除的推荐",
             description: "这些歌曲不会出现在个性化推荐中。",
@@ -1282,17 +1101,6 @@ export function SettingsPage() {
         ]
       : []),
 
-    // ---------------- 存储管理 (storage) ----------------
-    {
-      id: "localStorageCard",
-      categoryId: "storage",
-      sectionTitle: "本地存储与曲库",
-      label: "本地曲库与存储管理",
-      description: "管理本地音频目录、查看缓存用量、已保存曲目统计并清理临时缓存。",
-      keywords: ["存储", "缓存", "曲库", "目录", "磁盘空间", "清理缓存", "扫描曲库", "用量", "storage", "cache"],
-      render: () => <LocalStorageManagementCard key="localStorageCard" />
-    },
-
     // ---------------- 关于与账号 (about) ----------------
     {
       id: "aboutSection",
@@ -1329,7 +1137,6 @@ export function SettingsPage() {
     customLayoutEnabled,
     notificationPermission,
     showNotificationHelp,
-    directoryState,
     recommendationExclusions,
     exclusionsQueryKey,
     queryClient,
@@ -1361,8 +1168,7 @@ export function SettingsPage() {
       general: 0,
       playback: 0,
       appearance: 0,
-      network: 0,
-      storage: 0,
+      privacy: 0,
       about: 0
     };
     for (const item of matchingItems) {
@@ -1639,8 +1445,7 @@ export function SettingsPage() {
           {groupedSections.map((group) => {
             // 特殊卡片自适应渲染
             const isSingleFullCard =
-              group.items.length === 1 &&
-              (group.items[0].id === "localStorageCard" || group.items[0].id === "aboutSection");
+              group.items.length === 1 && group.items[0].id === "aboutSection";
 
             if (isSingleFullCard) {
               return (

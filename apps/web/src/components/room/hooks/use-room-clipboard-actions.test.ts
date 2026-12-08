@@ -24,12 +24,7 @@ function buildSnapshot(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
         status: "playing",
         currentTrackId: "track_1",
         currentQueueItemId: "q_1",
-        playbackAssetId: null,
-        sourceSessionId: null,
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
-        startAt: "2026-11-29T00:00:00.000Z",
         startedAt: "2026-11-29T00:00:00.000Z",
         nextQueueItemId: null,
         playbackRevision: 1,
@@ -42,7 +37,6 @@ function buildSnapshot(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
           nickname: "房主",
           role: "host",
           joinedAt: "2026-11-29T00:00:00.000Z",
-          peerId: "peer_1",
           presenceState: "online"
         },
         {
@@ -50,7 +44,6 @@ function buildSnapshot(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
           nickname: "听众",
           role: "member",
           joinedAt: "2026-11-29T00:01:00.000Z",
-          peerId: "peer_2",
           presenceState: "online"
         }
       ],
@@ -65,10 +58,6 @@ function buildSnapshot(overrides: Partial<RoomSnapshot> = {}): RoomSnapshot {
         album: "叶惠美",
         durationMs: 269000,
         bitrate: 320000,
-        sizeBytes: 10000000,
-        codec: "mp3",
-        mimeType: "audio/mpeg",
-        fileHash: "hash_1",
         artworkUrl: null,
         ownerSessionId: "host_1",
         ownerNickname: "房主",

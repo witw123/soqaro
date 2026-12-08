@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import { toProviderImportErrorMessage } from "@/features/upload/upload-import-helpers";
-import type { CachedLibraryTrack } from "@/features/library/audio-utils";
 import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
 import {
   CheckIcon,
@@ -23,10 +22,6 @@ import {
   TrashIcon
 } from "@/components/icons/DiscoverIcons";
 import { importTaskStore, useVisibleImportTasks, isCandidateImporting } from "@/features/upload/import-task-store";
-import {
-  listCachedLibraryTrackSummaries,
-  listLocalPlaylistTracks
-} from "@/features/library/indexeddb";
 import {
   buildFallbackPlaylistTracks,
   buildRoomTrackKeySet,
@@ -51,7 +46,6 @@ export type RoomLibraryPlaylistsSectionProps = {
   onImportNeteaseTracks?: (tracks: NeteaseTrackCandidate[]) => Promise<void>;
   onImportQqMusicTracks?: (tracks: QqMusicTrackCandidate[]) => Promise<void>;
   onImportBilibiliTracks?: (tracks: BilibiliTrackCandidate[]) => Promise<void>;
-  onImportCachedTrack?: (track: CachedLibraryTrack) => Promise<void>;
   onSwitchToDesk?: () => void;
 };
 
@@ -63,7 +57,6 @@ type PlaylistTrackItem = {
   durationMs: number;
   artworkUrl: string | null;
   providerTrack: ProviderTrack | null;
-  cachedTrack: CachedLibraryTrack | null;
   isInRoom: boolean;
 };
 
@@ -105,34 +98,27 @@ async function loadResolvedPlaylistEntries(
         album: track.album ?? null,
         durationMs: track.durationMs,
         artworkUrl: track.artworkUrl ?? null,
-        providerTrack: track,
-        cachedTrack: null
+        providerTrack: track
       }));
     }
   }
 
-  const [localTracks, cachedSummaries] = await Promise.all([
-    listLocalPlaylistTracks().catch(() => []),
-    listCachedLibraryTrackSummaries().catch(() => [])
-  ]);
-  return buildFallbackPlaylistTracks(trackIds, localTracks, cachedSummaries);
+  return buildFallbackPlaylistTracks(trackIds);
 }
 
 type ImportHandlers = {
   onImportNeteaseTracks?: (tracks: NeteaseTrackCandidate[]) => Promise<void>;
   onImportQqMusicTracks?: (tracks: QqMusicTrackCandidate[]) => Promise<void>;
   onImportBilibiliTracks?: (tracks: BilibiliTrackCandidate[]) => Promise<void>;
-  onImportCachedTrack?: (track: CachedLibraryTrack) => Promise<void>;
 };
 
 async function importMissingEntries(
-  entries: readonly { providerTrack: ProviderTrack | null; cachedTrack: CachedLibraryTrack | null }[],
+  entries: readonly { providerTrack: ProviderTrack | null }[],
   handlers: ImportHandlers
 ): Promise<{ importedGroups: number; failedMessages: string[] }> {
   const netease: NeteaseTrackCandidate[] = [];
   const qqmusic: QqMusicTrackCandidate[] = [];
   const bilibili: BilibiliTrackCandidate[] = [];
-  const cached: CachedLibraryTrack[] = [];
 
   for (const entry of entries) {
     if (entry.providerTrack) {
@@ -143,8 +129,6 @@ async function importMissingEntries(
       } else if (entry.providerTrack.provider === "bilibili") {
         bilibili.push(entry.providerTrack as BilibiliTrackCandidate);
       }
-    } else if (entry.cachedTrack) {
-      cached.push(entry.cachedTrack);
     }
   }
 
@@ -170,11 +154,6 @@ async function importMissingEntries(
   if (bilibili.length > 0 && handlers.onImportBilibiliTracks) {
     await runBatch("B站曲目", () => handlers.onImportBilibiliTracks!(bilibili));
   }
-  if (cached.length > 0 && handlers.onImportCachedTrack) {
-    for (const track of cached) {
-      await runBatch(`本地缓存《${track.title}》`, () => handlers.onImportCachedTrack!(track));
-    }
-  }
 
   return { importedGroups, failedMessages };
 }
@@ -192,7 +171,6 @@ export function RoomLibraryPlaylistsSection({
   onImportNeteaseTracks,
   onImportQqMusicTracks,
   onImportBilibiliTracks,
-  onImportCachedTrack,
   onSwitchToDesk
 }: RoomLibraryPlaylistsSectionProps) {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
@@ -229,7 +207,7 @@ export function RoomLibraryPlaylistsSection({
         const resolvedEntries = await loadResolvedPlaylistEntries(playlist.trackIds, source);
         const missingEntries = resolvedEntries.filter(
           (entry) =>
-            (entry.providerTrack !== null || entry.cachedTrack !== null) &&
+            entry.providerTrack !== null &&
             !isTrackInRoom(roomTrackKeySet, entry.key) &&
             !isTrackInRoom(roomTrackKeySet, entry.rawId)
         );
@@ -240,8 +218,7 @@ export function RoomLibraryPlaylistsSection({
           const result = await importMissingEntries(missingEntries, {
             onImportNeteaseTracks,
             onImportQqMusicTracks,
-            onImportBilibiliTracks,
-            onImportCachedTrack
+            onImportBilibiliTracks
           });
           failedMessages = result.failedMessages;
         }
@@ -262,7 +239,6 @@ export function RoomLibraryPlaylistsSection({
       canAddToQueue,
       isQueueBusyId,
       onImportBilibiliTracks,
-      onImportCachedTrack,
       onImportNeteaseTracks,
       onImportQqMusicTracks,
       onLoadPlaylistIntoRoom,
@@ -299,7 +275,6 @@ export function RoomLibraryPlaylistsSection({
         onAddAllToQueue={() => void handleAddAllToQueue(selectedPlaylist)}
         onBack={() => setSelectedPlaylistId(null)}
         onDelete={() => void handleDeletePlaylist(selectedPlaylist.id)}
-        onImportCachedTrack={onImportCachedTrack}
         onImportNeteaseTrack={onImportNeteaseTrack}
         onImportNeteaseTracks={onImportNeteaseTracks}
         onImportQqMusicTrack={onImportQqMusicTrack}
@@ -455,8 +430,7 @@ function RoomLibraryPlaylistDetail({
   onImportBilibiliTrack,
   onImportNeteaseTracks,
   onImportQqMusicTracks,
-  onImportBilibiliTracks,
-  onImportCachedTrack
+  onImportBilibiliTracks
 }: {
   playlist: Playlist;
   roomTracks: TrackMeta[];
@@ -473,7 +447,6 @@ function RoomLibraryPlaylistDetail({
   onImportNeteaseTracks?: (tracks: NeteaseTrackCandidate[]) => Promise<void>;
   onImportQqMusicTracks?: (tracks: QqMusicTrackCandidate[]) => Promise<void>;
   onImportBilibiliTracks?: (tracks: BilibiliTrackCandidate[]) => Promise<void>;
-  onImportCachedTrack?: (track: CachedLibraryTrack) => Promise<void>;
 }) {
   useVisibleImportTasks();
   const [resolvedEntries, setResolvedEntries] = useState<ResolvedPlaylistTrackEntry[]>([]);
@@ -523,10 +496,6 @@ function RoomLibraryPlaylistDetail({
     const map = new Map<string, TrackMeta>();
     for (const track of roomTracks) {
       map.set(track.id, track);
-      if (track.fileHash) {
-        map.set(track.fileHash, track);
-        map.set(`local:${track.fileHash}`, track);
-      }
       if (track.sourceRef) {
         map.set(`${track.sourceRef.provider}:${track.sourceRef.trackId}`, track);
         map.set(`provider:${track.sourceRef.provider}:${track.sourceRef.trackId}`, track);
@@ -544,9 +513,9 @@ function RoomLibraryPlaylistDetail({
       const roomMatch = inRoom
         ? (roomTrackByKey.get(entry.key) ??
             roomTrackByKey.get(entry.rawId) ??
-            roomTrackByKey.get(entry.rawId.replace(/^(?:provider|local):/, "")))
+            roomTrackByKey.get(entry.rawId.replace(/^provider:/, "")))
         : undefined;
-      const useRoomMeta = roomMatch && !entry.providerTrack && !entry.cachedTrack;
+      const useRoomMeta = roomMatch && !entry.providerTrack;
 
       return {
         id: entry.key,
@@ -556,16 +525,14 @@ function RoomLibraryPlaylistDetail({
         durationMs: useRoomMeta ? roomMatch.durationMs : entry.durationMs,
         artworkUrl: useRoomMeta ? roomMatch.artworkUrl : entry.artworkUrl,
         providerTrack: entry.providerTrack,
-        cachedTrack: entry.cachedTrack,
         isInRoom: inRoom
       };
     });
   }, [resolvedEntries, roomProviderTrackKeys, roomTrackByKey]);
 
   const canImportItem = useCallback(
-    (item: PlaylistTrackItem) =>
-      Boolean(item.providerTrack || (item.cachedTrack && onImportCachedTrack)),
-    [onImportCachedTrack]
+    (item: PlaylistTrackItem) => Boolean(item.providerTrack),
+    []
   );
 
   const selectableTracks = useMemo(
@@ -580,7 +547,6 @@ function RoomLibraryPlaylistDetail({
     (item: PlaylistTrackItem) => {
       if (pendingTrackIds.has(item.id)) return true;
       if (item.providerTrack && isCandidateImporting(item.providerTrack)) return true;
-      if (item.cachedTrack && importTaskStore.isItemImporting(item.cachedTrack.fileHash)) return true;
       return importTaskStore.isItemImporting(item.id);
     },
     [pendingTrackIds]
@@ -591,9 +557,7 @@ function RoomLibraryPlaylistDetail({
     selectableTracks.some((t) =>
       t.providerTrack
         ? isCandidateImporting(t.providerTrack)
-        : t.cachedTrack
-          ? importTaskStore.isItemImporting(t.cachedTrack.fileHash)
-          : importTaskStore.isItemImporting(t.id)
+        : importTaskStore.isItemImporting(t.id)
     );
 
   const toggleSelectAll = () => {
@@ -628,8 +592,6 @@ function RoomLibraryPlaylistDetail({
           } else if (item.providerTrack.provider === "bilibili" && onImportBilibiliTrack) {
             await onImportBilibiliTrack(item.providerTrack as BilibiliTrackCandidate);
           }
-        } else if (item.cachedTrack && onImportCachedTrack) {
-          await onImportCachedTrack(item.cachedTrack);
         }
         setSelectedKeys((c) => c.filter((k) => k !== item.id));
         setDetailStatus(`《${item.title}》导入完成。`);
@@ -648,7 +610,6 @@ function RoomLibraryPlaylistDetail({
       canImportItem,
       canManageLibrary,
       onImportBilibiliTrack,
-      onImportCachedTrack,
       onImportNeteaseTrack,
       onImportQqMusicTrack
     ]
@@ -666,8 +627,7 @@ function RoomLibraryPlaylistDetail({
       const { importedGroups, failedMessages } = await importMissingEntries(selectedItems, {
         onImportNeteaseTracks,
         onImportQqMusicTracks,
-        onImportBilibiliTracks,
-        onImportCachedTrack
+        onImportBilibiliTracks
       });
       setSelectedKeys([]);
       if (failedMessages.length === 0) {

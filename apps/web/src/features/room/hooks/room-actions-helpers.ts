@@ -5,7 +5,6 @@ export type PlaybackMutationTarget = Pick<
   "currentTrackId" | "currentQueueItemId"
 > & {
   startedAt?: string | null;
-  startAt?: string | null;
   status?: PlaybackSnapshot["status"];
 };
 
@@ -137,8 +136,8 @@ export function shouldRetryPlaybackMutationAfterConflict(
       return false;
     }
 
-    const expectedAnchor = expectedTarget.startAt ?? expectedTarget.startedAt ?? null;
-    const latestAnchor = latestPlayback.startAt ?? latestPlayback.startedAt ?? null;
+    const expectedAnchor = expectedTarget.startedAt ?? null;
+    const latestAnchor = latestPlayback.startedAt ?? null;
     if (expectedAnchor !== latestAnchor) {
       return false;
     }
@@ -153,7 +152,6 @@ export function hasPlaybackTimelineAdvanced(
     | "currentTrackId"
     | "currentQueueItemId"
     | "status"
-    | "startAt"
     | "startedAt"
   >,
   nextPlayback: PlaybackSnapshot | null | undefined
@@ -166,8 +164,7 @@ export function hasPlaybackTimelineAdvanced(
     nextPlayback.currentTrackId !== previousPlayback.currentTrackId ||
     nextPlayback.currentQueueItemId !== previousPlayback.currentQueueItemId ||
     nextPlayback.status !== previousPlayback.status ||
-    (nextPlayback.startAt ?? nextPlayback.startedAt ?? null) !==
-      (previousPlayback.startAt ?? previousPlayback.startedAt ?? null)
+    (nextPlayback.startedAt ?? null) !== (previousPlayback.startedAt ?? null)
   );
 }
 
@@ -184,9 +181,6 @@ export function createPendingSeekPlayback(input: {
   return {
     ...input.playback,
     positionMs,
-    // Stop the old segmented timeline immediately, but do not create a
-    // client-clock timeline that will be replaced by the server clock.
-    startAt: null,
     startedAt: null,
     playbackRevision: input.playback.playbackRevision + 1
   } satisfies PlaybackSnapshot;
@@ -208,7 +202,6 @@ export function createPendingPausePlayback(input: {
     status: "paused",
     positionMs,
     startedAt: null,
-    startAt: null,
     playbackRevision: input.playback.playbackRevision + 1
   } satisfies PlaybackSnapshot;
 }

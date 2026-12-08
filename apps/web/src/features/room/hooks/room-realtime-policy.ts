@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import type { PeerSignalMessage, PlaybackSnapshot, RoomSnapshot } from "@soqaro/shared";
+import type { PlaybackSnapshot, RoomSnapshot } from "@soqaro/shared";
 import { shouldReplacePlaybackSnapshot } from "@/lib/domain/soqaro-ui";
 import { resolveRoomPlaybackPositionMs } from "@/features/playback/room-playback-clock";
 
@@ -87,28 +87,16 @@ export function shouldResyncSnapshotForPlaybackPatch(input: {
   return !input.currentSnapshot?.tracks.some((track) => track.id === trackId);
 }
 
-export function shouldAcceptIncomingPeerSignal(input: {
-  payload: PeerSignalMessage;
-}) {
-  return input.payload.channelKind === "data" &&
-    (input.payload.linkKind === "data" || input.payload.linkKind === "media");
-}
-
 export function buildRoomSubscribePayload(input: {
   roomId: string;
-  peerId: string;
   sessionId: string;
 }) {
   return {
     roomId: input.roomId,
     sessionId: input.sessionId,
-    peerId: input.peerId,
-    protocolVersion: 4 as const,
-    capabilities: ["webrtc-opus-v1" as const],
-    buildId: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.3.1"
+    buildId: process.env.NEXT_PUBLIC_APP_VERSION ?? "0.4.0"
   };
 }
-
 
 export function shouldExitRoomOnSnapshotMissing(input: {
   currentRoomId: string;
@@ -131,7 +119,6 @@ export function resolveRoomRealtimeSnapshotInputs(input: {
     snapshotMembersCount: input.roomSnapshot?.room.members.length ?? 0,
     snapshotPresenceRevision: input.roomSnapshot?.room.presenceRevision ?? null,
     hasLocalMemberPresence: !!localMemberPresence,
-    localMemberPeerId: localMemberPresence?.peerId ?? null,
     localMemberPresenceState: localMemberPresence?.presenceState ?? null,
     snapshotTrackIds,
     snapshotTrackIdsKey: snapshotTrackIds.join("|")
@@ -141,9 +128,7 @@ export function resolveRoomRealtimeSnapshotInputs(input: {
 export function resolvePresenceRepairAction(input: {
   snapshotRoomId: string | null;
   activeSessionId: string | null | undefined;
-  peerId: string;
   hasLocalMemberPresence: boolean;
-  localMemberPeerId: string | null;
   localMemberPresenceState: string | null;
   snapshotPresenceRevision: number | null;
   previousRepairKey: string | null;
@@ -159,21 +144,18 @@ export function resolvePresenceRepairAction(input: {
   if (
     !input.snapshotRoomId ||
     !input.activeSessionId ||
-    !input.peerId ||
     !input.hasLocalMemberPresence
   ) {
     return idleAction;
   }
-  if (input.localMemberPresenceState === "online" && input.localMemberPeerId === input.peerId) {
+  if (input.localMemberPresenceState === "online") {
     return idleAction;
   }
 
   const nextRepairKey = [
     input.snapshotRoomId,
     input.snapshotPresenceRevision,
-    input.localMemberPeerId ?? "none",
-    input.localMemberPresenceState,
-    input.peerId
+    input.localMemberPresenceState
   ].join("|");
   if (input.previousRepairKey === nextRepairKey || !input.socketConnected) {
     return {

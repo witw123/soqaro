@@ -85,11 +85,6 @@ export class RoomLifecycleService {
         status: "paused",
         currentTrackId: null,
         currentQueueItemId: null,
-        playbackAssetId: null,
-        startAt: null,
-        sourceSessionId: hostSession.id,
-        sourcePeerId: null,
-        sourceTrackId: null,
         positionMs: 0,
         startedAt: null,
         queueVersion: 1,
@@ -251,9 +246,7 @@ export class RoomLifecycleService {
         roomId,
         record.room.members
       );
-      await this.roomPlaybackService.handleSourceDeparture(record, memberId, {
-        hasOtherOnlineMember: activePresenceAfterRemoval.size > 0
-      });
+      this.roomPlaybackService.pauseIfRoomEmpty(record, activePresenceAfterRemoval.size > 0);
       incrementPresenceRevision(record.room);
       incrementRoomRevision(record.room);
       await this.roomRecordRepository.persistRecord(record);
@@ -276,9 +269,7 @@ export class RoomLifecycleService {
         roomId,
         record.room.members
       );
-      await this.roomPlaybackService.handleSourceDeparture(record, memberId, {
-        hasOtherOnlineMember: activePresenceAfterRemoval.size > 0
-      });
+      this.roomPlaybackService.pauseIfRoomEmpty(record, activePresenceAfterRemoval.size > 0);
       incrementPresenceRevision(record.room);
       incrementRoomRevision(record.room);
       await this.roomRecordRepository.persistRecord(record);
@@ -346,10 +337,8 @@ export class RoomLifecycleService {
         roomId,
         record.room.members
       );
-      const hasOtherOnlineMember = [...activePresenceAfterLeave.keys()].some((id) => id !== sessionId);
-      await this.roomPlaybackService.handleSourceDeparture(record, sessionId, {
-        hasOtherOnlineMember
-      });
+      const hasOtherOnlineMember = [...activePresenceAfterLeave].some((id) => id !== sessionId);
+      this.roomPlaybackService.pauseIfRoomEmpty(record, hasOtherOnlineMember);
       incrementPresenceRevision(record.room);
       incrementRoomRevision(record.room);
 

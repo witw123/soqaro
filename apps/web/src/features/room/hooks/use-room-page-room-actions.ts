@@ -21,7 +21,6 @@ import {
   playlistsChangedEventName,
   playlistsChangedStorageKey
 } from "@/lib/network/soqaro-api";
-import { isLocalPlaylistMirror } from "@/features/playlist/local-playlist-database";
 import { filterOpenPublicRooms } from "@/features/room/room-list-visibility";
 import { useRoomActions } from "@/features/room/hooks/use-room-actions";
 import type { RoomStateEvent } from "@/features/room/room-state-reducer";
@@ -40,17 +39,11 @@ type UseRoomPageRoomActionsInput = {
   authEntryHref: string;
   clearIdentity: () => void;
   currentPlaybackPositionRef: MutableRefObject<number>;
-  deleteRoomTrackArtifacts: (trackIds: string[], roomId?: string, deleteRoomSnapshot?: boolean) => Promise<void> | void;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
-  peerId: string;
-  peerStorageKey: string;
-  resetPeerDiagnostics: () => void;
   roomSnapshot: RoomSnapshot | null;
   router: RoomRouter;
   setAvailableRooms: Dispatch<SetStateAction<RoomDirectoryItem[]>>;
   setIsNavigatingRoomExit: Dispatch<SetStateAction<boolean>>;
-  setMediaConnectedPeers: Dispatch<SetStateAction<string[]>>;
-  setPeerId: Dispatch<SetStateAction<string>>;
   setPlayerResetEpoch: Dispatch<SetStateAction<number>>;
   setPlaylists: Dispatch<SetStateAction<Playlist[]>>;
   setStatusMessage: (value: string) => void;
@@ -65,17 +58,11 @@ export function useRoomPageRoomActions({
   authEntryHref,
   clearIdentity,
   currentPlaybackPositionRef,
-  deleteRoomTrackArtifacts,
   dispatchRoomStateEvent,
-  peerId,
-  peerStorageKey,
-  resetPeerDiagnostics,
   roomSnapshot,
   router,
   setAvailableRooms,
   setIsNavigatingRoomExit,
-  setMediaConnectedPeers,
-  setPeerId,
   setPlayerResetEpoch,
   setPlaylists,
   setStatusMessage,
@@ -83,20 +70,7 @@ export function useRoomPageRoomActions({
   workspaceEntryHref,
   workspaceOnly
 }: UseRoomPageRoomActionsInput) {
-  const resetRealtimePeer = useCallback(() => {
-    const randomPart = typeof crypto !== "undefined" && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const nextPeerId = `peer_${randomPart}`;
-    try {
-      window.sessionStorage.setItem(peerStorageKey, nextPeerId);
-    } catch {
-      // Ignore storage errors
-    }
-    setPeerId(nextPeerId);
-  }, [peerStorageKey, setPeerId]);
   const queryClient = useQueryClient();
-  const getCurrentPeerId = useCallback(() => peerId || null, [peerId]);
   const playlistRefreshVersionRef = useRef(0);
 
   const refreshAvailableRooms = useCallback(async () => {
@@ -116,7 +90,7 @@ export function useRoomPageRoomActions({
     try {
       const nextPlaylists = await soqaroApi.listMyPlaylists();
       if (version === playlistRefreshVersionRef.current) {
-        setPlaylists(nextPlaylists.filter((playlist) => !isLocalPlaylistMirror(playlist)));
+        setPlaylists(nextPlaylists);
       }
     } catch {
       // Keep the last successful list when a background refresh is temporarily unavailable.
@@ -152,43 +126,16 @@ export function useRoomPageRoomActions({
     };
   }, [activeSession, refreshPlaylists]);
 
-  const handleTrackDeleted = useCallback(
-    async (trackId: string) => {
-      await deleteRoomTrackArtifacts(
-        [trackId],
-        roomSnapshot?.room.id
-      );
-    },
-    [deleteRoomTrackArtifacts, roomSnapshot?.room.id]
-  );
-  const handleRoomDeleted = useCallback(
-    async (trackIds: string[], roomId?: string) => {
-      await deleteRoomTrackArtifacts(trackIds, roomId ?? roomSnapshot?.room.id, true);
-    },
-    [deleteRoomTrackArtifacts, roomSnapshot?.room.id]
-  );
-
   const resetPlayerSurface = useCallback(() => {
     const localAudio = audioRef.current;
-
     if (localAudio) {
       localAudio.pause();
-      localAudio.srcObject = null;
       localAudio.removeAttribute("src");
       localAudio.load();
     }
-
-    resetPeerDiagnostics();
     currentPlaybackPositionRef.current = 0;
     setPlayerResetEpoch((current) => current + 1);
-    setMediaConnectedPeers([]);
-  }, [
-    audioRef,
-    currentPlaybackPositionRef,
-    resetPeerDiagnostics,
-    setMediaConnectedPeers,
-    setPlayerResetEpoch
-  ]);
+  }, [audioRef, currentPlaybackPositionRef, setPlayerResetEpoch]);
 
   const {
     leaveRoom,
@@ -214,7 +161,8 @@ export function useRoomPageRoomActions({
     setNextQueueItem,
     setPlaybackMode,
     seekTrack,
-    refreshRoomSnapshot
+    refreshRoomSnapshot,
+    handleEnded
   } = useRoomActions({
     activeSession,
     roomSnapshot,
@@ -224,12 +172,8 @@ export function useRoomPageRoomActions({
     refreshAvailableRooms,
     refreshPlaylists,
     resetPlayerSurface,
-    resetRealtimePeer,
     lastRoomStorageKey: "soqaro-last-room",
-    getCurrentPlaybackPositionMs: () => currentPlaybackPositionRef.current,
-    getCurrentPeerId,
-    onTrackDeleted: handleTrackDeleted,
-    onRoomDeleted: handleRoomDeleted
+    getCurrentPlaybackPositionMs: () => currentPlaybackPositionRef.current
   });
 
   const {
@@ -245,7 +189,6 @@ export function useRoomPageRoomActions({
     router,
     clearIdentity,
     resetPlayerSurface,
-    resetRealtimePeer,
     setSuppressRoomRecovery,
     dispatchRoomStateEvent,
     setPlaylists,
@@ -261,6 +204,7 @@ export function useRoomPageRoomActions({
     deleteTracks,
     handleClearIdentity,
     handleDeleteRoomAction,
+    handleEnded,
     handleLeaveRoomAction,
     handleLogout,
     nextTrack,

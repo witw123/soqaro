@@ -14,7 +14,6 @@ import {
   storeRoomSnapshotHandoff
 } from "@/lib/domain/room-snapshot-handoff";
 import { AppSidebar } from "@/components/shell";
-import { roomAudioOutput } from "@/features/playback/room-audio-output";
 import { useWorkspacePageActive } from "@/features/workspace/page-activity";
 import { AwayRoomReturnButton } from "./AwayRoomReturnButton";
 import { useAnnouncementCenter } from "./AnnouncementBanner";
@@ -587,8 +586,5 @@ export function RoomsHomePage({
 }
 
 function primeRoomAudioFromUserGesture() {
-  // Start the shared context while the join/create click still carries a
-  // transient user activation. The room route may receive a playing snapshot
-  // immediately after navigation, before the listener has another gesture.
-  void roomAudioOutput.primeOutputs({ localAudio: null });
+  // Direct <audio> elements play on room entry without pre-priming Web Audio.
 }

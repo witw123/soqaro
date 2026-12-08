@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import type { AnchoredDialogAnchor } from "@/components/ui/anchored-dialog";
 import { getAnchoredDialogAnchor } from "@/components/ui/anchored-dialog";
@@ -20,9 +19,7 @@ import {
 export function SongsResults({
   results,
   pending,
-  localTracks,
   onAlbum,
-  onDownload,
   onImportPlaylist,
   isFavorite,
   isTogglingFavorite,
@@ -32,9 +29,7 @@ export function SongsResults({
 }: {
   results: Track[];
   pending: string | null;
-  localTracks: LocalPlaylistTrackRecord[];
   onAlbum: (track: Track) => Promise<void>;
-  onDownload: (track: Track) => Promise<void>;
   onImportPlaylist: (track: Track, anchor: AnchoredDialogAnchor) => Promise<void>;
   isFavorite: (track: Track) => boolean;
   isTogglingFavorite: (track: Track) => boolean;
@@ -84,13 +79,6 @@ export function SongsResults({
       onSelect: () => onToggleFavorite(contextMenu.track)
     },
     {
-      id: "download",
-      label: localTracks.some(t => t.provider === contextMenu.track.provider && t.providerTrackId === contextMenu.track.providerTrackId && t.availableOffline) ? "已下载" : "下载到本地",
-      disabled: localTracks.some(t => t.provider === contextMenu.track.provider && t.providerTrackId === contextMenu.track.providerTrackId && t.availableOffline) || pending !== null,
-      icon: <Icon name="download" />,
-      onSelect: () => void onDownload(contextMenu.track)
-    },
-    {
       id: "copy",
       label: "复制歌曲信息",
       icon: (
@@ -126,13 +114,6 @@ export function SongsResults({
             {results.map((track, index) => {
               const trackPlayKey = `play:${track.provider}:${track.providerTrackId}`;
               const isPlayingThis = pending === trackPlayKey;
-              const downloaded = localTracks.some(
-                (item) =>
-                  item.provider === track.provider &&
-                  item.providerTrackId === track.providerTrackId &&
-                  item.availableOffline
-              );
-              const downloading = pending === `download:${track.provider}:${track.providerTrackId}`;
               const isBilibili = track.provider === "bilibili";
               const isMultiPart =
                 isBilibili &&
@@ -256,20 +237,6 @@ export function SongsResults({
                         </Button>
                       ) : null}
 
-                      {/* Download */}
-                      <Button
-                        aria-label={downloaded ? `《${track.title}》已下载` : `下载《${track.title}》`}
-                        className="h-8 w-8 text-foreground-muted hover:text-foreground"
-                        disabled={pending !== null || downloaded || downloading}
-                        onClick={() => void onDownload(track)}
-                        size="icon"
-                        title={downloaded ? "已下载" : downloading ? "下载中" : "下载到本地"}
-                        type="button"
-                        variant="ghost"
-                      >
-                        <Icon name={downloading ? "loading" : "download"} />
-                      </Button>
-
                       {/* Add to Playlist */}
                       <Button
                         aria-label={`加入歌单 ${track.title}`}
@@ -373,18 +340,6 @@ export function SongsResults({
                           </svg>
                         </Button>
                       ) : null}
-                      <Button
-                        aria-label={downloaded ? `《${track.title}》已下载` : `下载《${track.title}》`}
-                        className="h-8 w-8 text-foreground-muted hover:text-foreground hover:bg-surface-hover"
-                        disabled={pending !== null || downloaded || downloading}
-                        onClick={() => void onDownload(track)}
-                        size="icon"
-                        title={downloaded ? "已下载" : downloading ? "下载中" : "下载到本地歌单"}
-                        type="button"
-                        variant="ghost"
-                      >
-                        <Icon name={downloading ? "loading" : "download"} />
-                      </Button>
                       <Button
                         aria-label={`加入歌单 ${track.title}`}
                         className="h-8 w-8 text-foreground-muted hover:text-foreground hover:bg-surface-hover"

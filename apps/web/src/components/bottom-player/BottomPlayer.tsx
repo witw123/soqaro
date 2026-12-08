@@ -38,17 +38,12 @@ import {
   useDesktopLyricsRegistration,
   type DesktopLyricsSource
 } from "@/features/playback/desktop-lyrics-context";
-import {
-  getRoomPlaybackClockNowMs,
-  type RoomPlaybackBarrierClock
-} from "@/features/playback/room-playback-clock";
 
 type BottomPlayerProps = {
   roomId?: string | null;
   roomTitle?: string | null;
   audioRef: React.RefObject<HTMLAudioElement | null>;
   playback: PlaybackSnapshot | null;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   canControlPlayback: boolean;
   canSeekPlayback: boolean;
   progressMs: number;
@@ -90,30 +85,11 @@ function clampProgressMs(progressMs: number, durationMs: number) {
     : Math.max(0, progressMs);
 }
 
-function resolveBarrierProgressMs(
-  barrier: RoomPlaybackBarrierClock | null | undefined,
-  durationMs: number
-) {
-  if (!barrier) {
-    return null;
-  }
-  const holdPositionMs = barrier.holdPositionMs;
-  if (typeof holdPositionMs !== "number" || !Number.isFinite(holdPositionMs)) {
-    return null;
-  }
-  const resumeAtMs = barrier.resumeAtMs;
-  const elapsedMs = typeof resumeAtMs === "number" && Number.isFinite(resumeAtMs)
-    ? Math.max(0, getRoomPlaybackClockNowMs() - resumeAtMs)
-    : 0;
-  return clampProgressMs(holdPositionMs + elapsedMs, durationMs);
-}
-
 function BottomPlayerBase({
   roomId,
   roomTitle,
   audioRef,
   playback,
-  playbackBarrier,
   canControlPlayback,
   canSeekPlayback,
   progressMs,
@@ -204,7 +180,6 @@ function BottomPlayerBase({
       miniPlayerWindowRef.current?.close();
     };
   }, []);
-  const isPlaybackBarrierBlocked = playbackBarrier?.blocked === true;
   const isPlaying = playback?.status === "playing";
   const playerControlsEnabled = canControlPlayback;
   const currentTrackDuration = audioDurationMs;
@@ -269,38 +244,26 @@ function BottomPlayerBase({
 
   useEffect(() => {
     if (seekDraft === null) {
-      if (isPlaybackBarrierBlocked) {
-        progressAnchorRef.current = {
-          progressMs: 0,
-          receivedAtMs: Date.now()
-        };
-        setRenderedProgressMs(0);
-        return;
-      }
-      const barrierProgressMs = resolveBarrierProgressMs(playbackBarrier, currentTrackDuration);
-      const nextProgressMs = barrierProgressMs ?? progressMs;
       progressAnchorRef.current = {
-        progressMs: nextProgressMs,
+        progressMs,
         receivedAtMs: Date.now()
       };
-      setRenderedProgressMs(nextProgressMs);
+      setRenderedProgressMs(progressMs);
     }
-  }, [currentTrackDuration, isPlaybackBarrierBlocked, isPlaying, playbackBarrier, progressMs, seekDraft]);
+  }, [currentTrackDuration, isPlaying, progressMs, seekDraft]);
 
   useEffect(() => {
-    const hasBarrierClock = resolveBarrierProgressMs(playbackBarrier, currentTrackDuration) !== null;
-    if (seekDraft !== null || !isPlaying || (isPlaybackBarrierBlocked && !hasBarrierClock)) {
+    if (seekDraft !== null || !isPlaying) {
       return;
     }
 
     const render = () => {
-      const barrierProgressMs = resolveBarrierProgressMs(playbackBarrier, currentTrackDuration);
-      const nextProgressMs = barrierProgressMs ?? resolveAnchoredProgressMs({
-          progressMs: progressAnchorRef.current.progressMs,
-          receivedAtMs: progressAnchorRef.current.receivedAtMs,
-          durationMs: currentTrackDuration,
-          nowMs: Date.now()
-        });
+      const nextProgressMs = resolveAnchoredProgressMs({
+        progressMs: progressAnchorRef.current.progressMs,
+        receivedAtMs: progressAnchorRef.current.receivedAtMs,
+        durationMs: currentTrackDuration,
+        nowMs: Date.now()
+      });
       setRenderedProgressMs((current) =>
         Math.abs(current - nextProgressMs) >= progressCommitThresholdMs ? nextProgressMs : current
       );
@@ -311,7 +274,7 @@ function BottomPlayerBase({
     return () => {
       window.clearInterval(timerId);
     };
-  }, [currentTrackDuration, isPlaybackBarrierBlocked, isPlaying, playbackBarrier, progressCommitThresholdMs, progressRenderIntervalMs, seekDraft]);
+  }, [currentTrackDuration, isPlaying, progressCommitThresholdMs, progressRenderIntervalMs, seekDraft]);
 
   const clearPendingSeek = useCallback(
     (requestId: number) => {
@@ -421,17 +384,14 @@ function BottomPlayerBase({
   }, [onSeekRequestReady, requestSeek]);
 
   const getLiveProgressMs = useCallback(
-    () => resolveBarrierProgressMs(playbackBarrier, currentTrackDuration) ?? (
-      isPlaybackBarrierBlocked
-        ? clampProgressMs(progressAnchorRef.current.progressMs, currentTrackDuration)
-        : resolveAnchoredProgressMs({
-          progressMs: progressAnchorRef.current.progressMs,
-          receivedAtMs: progressAnchorRef.current.receivedAtMs,
-          durationMs: currentTrackDuration,
-          nowMs: Date.now()
-        })
-    ),
-    [currentTrackDuration, isPlaybackBarrierBlocked, playbackBarrier]
+    () =>
+      resolveAnchoredProgressMs({
+        progressMs: progressAnchorRef.current.progressMs,
+        receivedAtMs: progressAnchorRef.current.receivedAtMs,
+        durationMs: currentTrackDuration,
+        nowMs: Date.now()
+      }),
+    [currentTrackDuration]
   );
 
   const togglePlayback = useCallback(() => {
@@ -651,10 +611,8 @@ function BottomPlayerBase({
       {desktopLyricsSource === "room" ? <audio
         ref={audioRef}
         className="hidden"
-        crossOrigin="anonymous"
+        crossOrigin="use-credentials"
         playsInline
-        // Older iPad Safari versions still consult the prefixed attribute for
-        // WebRTC MediaStream playback even when `playsInline` is present.
         webkit-playsinline="true"
         onLoadedMetadata={() => {
           syncDurationFromAudio();
@@ -667,8 +625,8 @@ function BottomPlayerBase({
       /> : null}
 
       {isPending ? (
-        <div className={`${isPlaybackBarrierBlocked ? "" : "animate-fade-in"} absolute -top-8 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-surface-border bg-surface px-3 py-1 text-xs text-foreground-muted shadow-lg backdrop-blur-md`}>
-          <div className={`h-2 w-2 rounded-full bg-accent ${isPlaybackBarrierBlocked ? "" : "animate-ping"}`} />
+        <div className="animate-fade-in absolute -top-8 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-surface-border bg-surface px-3 py-1 text-xs text-foreground-muted shadow-lg backdrop-blur-md">
+          <div className="h-2 w-2 rounded-full bg-accent animate-ping" />
           同步中...
         </div>
       ) : null}
@@ -677,7 +635,7 @@ function BottomPlayerBase({
       roomId={roomId}
       isOpen={isImmersiveOpen}
       isPlaying={isPlaying}
-      playbackBarrierBlocked={isPlaybackBarrierBlocked}
+      playbackBarrierBlocked={false}
       positionMs={boundedProgressMs}
       seekDraftMs={seekDraft}
       currentTrack={currentTrack}

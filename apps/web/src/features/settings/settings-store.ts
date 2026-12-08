@@ -135,14 +135,10 @@ export type AppSettings = {
   };
   playback: {
     defaultVolume: number;
-    loudnessNormalization: boolean;
     playerStyle: PlayerStyle;
     preferredAudioQuality: AudioQualityPreference;
     disableArtworkColor: boolean;
     localPlaybackMode: PlaybackMode;
-    preventOfflineAutoLoad: boolean;
-    streamingOnlyPlayback: boolean;
-    fullyCachedPlayback: boolean;
     showLyricTranslation: boolean;
     showLyricRomanized: boolean;
     desktopLyricScale: number;
@@ -173,14 +169,10 @@ const defaultSettings: AppSettings = {
   },
   playback: {
     defaultVolume: 0.8,
-    loudnessNormalization: false,
     playerStyle: "vinyl",
     preferredAudioQuality: "exhigh",
     disableArtworkColor: false,
     localPlaybackMode: "sequence",
-    preventOfflineAutoLoad: false,
-    streamingOnlyPlayback: false,
-    fullyCachedPlayback: false,
     showLyricTranslation: true,
     showLyricRomanized: false,
     desktopLyricScale: 1,
@@ -256,11 +248,6 @@ export function updateAppSettings(
 ) {
   const current = getAppSettings();
   const mergedPlayback = { ...current.playback, ...patch.playback };
-  if (patch.playback?.fullyCachedPlayback === true && patch.playback.streamingOnlyPlayback === undefined) {
-    mergedPlayback.streamingOnlyPlayback = false;
-  } else if (patch.playback?.streamingOnlyPlayback === true && patch.playback.fullyCachedPlayback === undefined) {
-    mergedPlayback.fullyCachedPlayback = false;
-  }
   const next = normalizeSettings({
     ...current,
     ...patch,
@@ -308,8 +295,6 @@ export function normalizeSettings(value: unknown): AppSettings {
     ? playback.localPlaybackMode
     : "sequence";
   const playerStyle: PlayerStyle = playback.playerStyle === "square-cover" ? "square-cover" : "vinyl";
-  const streamingOnlyPlayback = playback.streamingOnlyPlayback === true;
-  const fullyCachedPlayback = !streamingOnlyPlayback && playback.fullyCachedPlayback === true;
   const desktopLyricScale = typeof playback.desktopLyricScale === "number" && Number.isFinite(playback.desktopLyricScale)
     ? Math.min(2.5, Math.max(0.5, playback.desktopLyricScale))
     : defaultSettings.playback.desktopLyricScale;
@@ -345,14 +330,10 @@ export function normalizeSettings(value: unknown): AppSettings {
     },
     playback: {
       defaultVolume: volume,
-      loudnessNormalization: playback.loudnessNormalization === true,
       playerStyle,
       preferredAudioQuality,
       disableArtworkColor: playback.disableArtworkColor === true,
       localPlaybackMode: playbackMode,
-      preventOfflineAutoLoad: playback.preventOfflineAutoLoad === true,
-      streamingOnlyPlayback,
-      fullyCachedPlayback,
       showLyricTranslation: playback.showLyricTranslation !== false,
       showLyricRomanized: playback.showLyricRomanized === true,
       desktopLyricScale,

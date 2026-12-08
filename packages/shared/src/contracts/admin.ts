@@ -92,8 +92,7 @@ export const adminOverviewSchema = z.object({
   network: z.object({
     wsConnections: z.number().int().nonnegative(),
     realtimeFailures: z.number().int().nonnegative(),
-    playbackConflicts: z.number().int().nonnegative(),
-    iceFailures: z.number().int().nonnegative()
+    playbackConflicts: z.number().int().nonnegative()
   }),
   users: z.object({
     total: z.number().int().nonnegative(),
@@ -179,7 +178,6 @@ export const adminDatabaseTableKeys = [
   "roomChatMessages",
   "operationalIncidents",
   "roomTombstones",
-  "roomTrackDeletions",
   "systemAnnouncements",
   "neteaseAccounts",
   "qqMusicAccounts",
@@ -207,7 +205,6 @@ export const adminDatabaseBackupTablesSchema = z.object({
   roomChatMessages: backupTableRowsSchema,
   operationalIncidents: backupTableRowsSchema,
   roomTombstones: backupTableRowsSchema,
-  roomTrackDeletions: backupTableRowsSchema,
   systemAnnouncements: backupTableRowsSchema,
   neteaseAccounts: backupTableRowsSchema,
   qqMusicAccounts: backupTableRowsSchema,

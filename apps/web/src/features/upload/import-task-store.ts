@@ -1,10 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 export type ImportTaskType =
-  | "local_files"
   | "provider_track"
   | "provider_batch"
-  | "cached_track"
   | "playlist_load";
 
 export type ImportTaskStatus = "running" | "completed" | "failed" | "cancelled";
@@ -27,8 +25,8 @@ export interface ImportTaskGroup {
   failedCount: number;
   currentTitle?: string;
   currentStage?: string;
-  currentStagePercent?: number; // 0 - 100
-  overallPercent: number; // 0 - 100
+  currentStagePercent?: number;
+  overallPercent: number;
   status: ImportTaskStatus;
   error?: string;
   itemKeys: string[];
@@ -57,7 +55,6 @@ class ImportTaskStore {
   private visibleSnapshot: ImportTaskGroup[] = [];
   private itemStatusCache = new Map<string, ItemImportStatus>();
 
-  // Cooldown time before a completed/failed task is removed from active tasks
   private readonly finishCooldownMs = 2500;
 
   private notify() {
@@ -153,7 +150,9 @@ class ImportTaskStore {
       if (input.signal.aborted) {
         controller.abort(input.signal.reason);
       } else {
-        input.signal.addEventListener("abort", () => controller.abort(input.signal?.reason), { once: true });
+        input.signal.addEventListener("abort", () => controller.abort(input.signal?.reason), {
+          once: true
+        });
       }
     }
     this.abortControllers.set(id, controller);
@@ -176,7 +175,6 @@ class ImportTaskStore {
 
     this.tasks.set(id, task);
 
-    // Register items in the index
     for (const key of itemKeys) {
       this.itemKeyIndex.set(key, {
         key,
@@ -206,16 +204,20 @@ class ImportTaskStore {
 
     const currentTitle = update.currentTitle !== undefined ? update.currentTitle : task.currentTitle;
     const currentStage = update.currentStage !== undefined ? update.currentStage : task.currentStage;
-    const currentStagePercent = update.currentStagePercent !== undefined
-      ? Math.min(100, Math.max(0, Math.round(update.currentStagePercent)))
-      : (task.currentStagePercent ?? 0);
-    const completedCount = update.completedCount !== undefined ? update.completedCount : task.completedCount;
+    const currentStagePercent =
+      update.currentStagePercent !== undefined
+        ? Math.min(100, Math.max(0, Math.round(update.currentStagePercent)))
+        : (task.currentStagePercent ?? 0);
+    const completedCount =
+      update.completedCount !== undefined ? update.completedCount : task.completedCount;
     const failedCount = update.failedCount !== undefined ? update.failedCount : task.failedCount;
 
-    // Recalculate overall percentage
     const stagePortion = currentStagePercent / 100;
     const progressCount = completedCount + stagePortion;
-    const calculatedPercent = Math.min(100, Math.max(0, Math.round((progressCount / task.totalCount) * 100)));
+    const calculatedPercent = Math.min(
+      100,
+      Math.max(0, Math.round((progressCount / task.totalCount) * 100))
+    );
     const overallPercent = Math.max(task.overallPercent, calculatedPercent);
 
     const updatedTask: ImportTaskGroup = {
@@ -229,7 +231,6 @@ class ImportTaskStore {
     };
     this.tasks.set(taskId, updatedTask);
 
-    // Update active item status
     if (update.activeItemKey) {
       const itemInfo: ImportTaskItemInfo = {
         key: update.activeItemKey,
@@ -253,35 +254,28 @@ class ImportTaskStore {
     const task = this.tasks.get(taskId);
     if (task) {
       const completedCount = task.completedCount + 1;
-      const progressCount = completedCount;
-      const calculatedPercent = Math.min(100, Math.max(0, Math.round((progressCount / task.totalCount) * 100)));
+      const calculatedPercent = Math.min(
+        100,
+        Math.max(0, Math.round((completedCount / task.totalCount) * 100))
+      );
       const overallPercent = Math.max(task.overallPercent, calculatedPercent);
-      const updatedTask: ImportTaskGroup = {
+      this.tasks.set(taskId, {
         ...task,
         completedCount,
         overallPercent,
         currentStagePercent: completedCount >= task.totalCount ? 100 : 0
-      };
-      this.tasks.set(taskId, updatedTask);
+      });
     }
 
     const item = this.itemKeyIndex.get(itemKey);
     if (item) {
-      this.itemKeyIndex.set(itemKey, {
-        ...item,
-        status: "completed",
-        percent: 100
-      });
+      this.itemKeyIndex.set(itemKey, { ...item, status: "completed", percent: 100 });
     }
     if (aliasKeys) {
       for (const alias of aliasKeys) {
         const aliasItem = this.itemKeyIndex.get(alias);
         if (aliasItem) {
-          this.itemKeyIndex.set(alias, {
-            ...aliasItem,
-            status: "completed",
-            percent: 100
-          });
+          this.itemKeyIndex.set(alias, { ...aliasItem, status: "completed", percent: 100 });
         }
       }
     }
@@ -293,34 +287,28 @@ class ImportTaskStore {
     if (task) {
       const failedCount = task.failedCount + 1;
       const progressCount = task.completedCount + failedCount;
-      const calculatedPercent = Math.min(100, Math.max(0, Math.round((progressCount / task.totalCount) * 100)));
+      const calculatedPercent = Math.min(
+        100,
+        Math.max(0, Math.round((progressCount / task.totalCount) * 100))
+      );
       const overallPercent = Math.min(100, Math.max(task.overallPercent, calculatedPercent));
-      const updatedTask: ImportTaskGroup = {
+      this.tasks.set(taskId, {
         ...task,
         failedCount,
         overallPercent,
-        currentStagePercent: (task.completedCount + failedCount) >= task.totalCount ? 100 : 0
-      };
-      this.tasks.set(taskId, updatedTask);
+        currentStagePercent: progressCount >= task.totalCount ? 100 : 0
+      });
     }
 
     const item = this.itemKeyIndex.get(itemKey);
     if (item) {
-      this.itemKeyIndex.set(itemKey, {
-        ...item,
-        status: "failed",
-        error
-      });
+      this.itemKeyIndex.set(itemKey, { ...item, status: "failed", error });
     }
     if (aliasKeys) {
       for (const alias of aliasKeys) {
         const aliasItem = this.itemKeyIndex.get(alias);
         if (aliasItem) {
-          this.itemKeyIndex.set(alias, {
-            ...aliasItem,
-            status: "failed",
-            error
-          });
+          this.itemKeyIndex.set(alias, { ...aliasItem, status: "failed", error });
         }
       }
     }
@@ -342,13 +330,12 @@ class ImportTaskStore {
       controller.abort(new DOMException("Import task was cancelled.", "AbortError"));
     }
 
-    const updatedTask: ImportTaskGroup = {
+    this.tasks.set(taskId, {
       ...task,
       status: "cancelled",
       finishedAt: Date.now(),
       currentStage: "已取消"
-    };
-    this.tasks.set(taskId, updatedTask);
+    });
 
     for (const key of task.itemKeys) {
       this.itemKeyIndex.delete(key);
@@ -384,7 +371,7 @@ class ImportTaskStore {
     const error = isFailed ? (options?.error ?? "导入失败") : undefined;
     const completedCount = isFailed ? task.completedCount : task.totalCount;
 
-    const updatedTask: ImportTaskGroup = {
+    this.tasks.set(taskId, {
       ...task,
       finishedAt,
       status,
@@ -392,15 +379,12 @@ class ImportTaskStore {
       completedCount,
       overallPercent: 100,
       currentStagePercent: 100
-    };
-    this.tasks.set(taskId, updatedTask);
+    });
 
-    // Clean item index for this task's items
     for (const key of task.itemKeys) {
       this.itemKeyIndex.delete(key);
     }
 
-    // Schedule task removal from visible tasks
     const timer = setTimeout(() => {
       this.tasks.delete(taskId);
       this.cleanupTimers.delete(taskId);
@@ -479,58 +463,21 @@ export function isCandidateImporting(candidate: {
   provider?: string | null;
   providerTrackId?: string | null;
   title?: string | null;
-  fileHash?: string | null;
   id?: string | null;
 }): boolean {
-  if (candidate.fileHash && importTaskStore.isItemImporting(candidate.fileHash)) return true;
   if (candidate.id && importTaskStore.isItemImporting(candidate.id)) return true;
   if (candidate.provider && candidate.providerTrackId) {
-    if (importTaskStore.isItemImporting(`${candidate.provider}:${candidate.providerTrackId}`)) return true;
-    if (importTaskStore.isItemImporting(`provider:${candidate.provider}:${candidate.providerTrackId}`)) return true;
+    if (importTaskStore.isItemImporting(`${candidate.provider}:${candidate.providerTrackId}`))
+      return true;
+    if (
+      importTaskStore.isItemImporting(
+        `provider:${candidate.provider}:${candidate.providerTrackId}`
+      )
+    ) {
+      return true;
+    }
     if (importTaskStore.isItemImporting(candidate.providerTrackId)) return true;
   }
   if (candidate.title && importTaskStore.isItemImporting(candidate.title)) return true;
   return false;
 }
-
-export function mapAssetPreparationProgress(
-  stage: string,
-  completed: number,
-  total: number,
-  mode: "provider" | "local" = "provider"
-): { stageLabel: string; percent: number } {
-  const fraction = total > 0 ? Math.min(1, Math.max(0, completed / total)) : 0;
-  if (mode === "local") {
-    switch (stage) {
-      case "inspecting":
-        return { stageLabel: "检查音频资源", percent: 5 + Math.round(fraction * 10) }; // 5% ~ 15%
-      case "hashing":
-      case "persisting-original":
-        return { stageLabel: "校验源文件", percent: 15 + Math.round(fraction * 25) }; // 15% ~ 40%
-      case "decoding":
-        return { stageLabel: "解码音频采样", percent: 40 + Math.round(fraction * 30) }; // 40% ~ 70%
-      case "encoding":
-      case "persisting-playback":
-        return { stageLabel: "生成播放分片", percent: 70 + Math.round(fraction * 20) }; // 70% ~ 90%
-      default:
-        return { stageLabel: "处理音频数据", percent: 50 };
-    }
-  }
-
-  // Provider mode: network download occupied 5% ~ 45%
-  switch (stage) {
-    case "inspecting":
-      return { stageLabel: "检查音频资源", percent: 45 + Math.round(fraction * 4) }; // 45% ~ 49%
-    case "hashing":
-    case "persisting-original":
-      return { stageLabel: "校验源文件", percent: 49 + Math.round(fraction * 15) }; // 49% ~ 64%
-    case "decoding":
-      return { stageLabel: "解码音频采样", percent: 64 + Math.round(fraction * 11) }; // 64% ~ 75%
-    case "encoding":
-    case "persisting-playback":
-      return { stageLabel: "生成播放分片", percent: 75 + Math.round(fraction * 12) }; // 75% ~ 87%
-    default:
-      return { stageLabel: "处理音频数据", percent: 60 };
-  }
-}
-

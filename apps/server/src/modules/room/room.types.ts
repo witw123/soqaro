@@ -24,7 +24,6 @@ export type RoomRecord = {
   passwordHash?: string | null;
   tracks: TrackMeta[];
   queue: QueueItem[];
-  /** Host-assigned member permissions survive leave/rejoin while the room exists. */
   memberPermissionProfiles?: Record<string, RoomMemberPermissions>;
   requests?: RoomRequest[];
 };
@@ -34,8 +33,8 @@ export const roomRecordSchema = z.object({
   passwordHash: z.string().nullable().optional(),
   tracks: z.array(trackMetaSchema),
   queue: z.array(queueItemSchema),
-  memberPermissionProfiles: z.record(roomMemberPermissionsSchema).default({})
-  ,requests: z.array(z.any()).default([])
+  memberPermissionProfiles: z.record(roomMemberPermissionsSchema).default({}),
+  requests: z.array(z.any()).default([])
 });
 
 export type PersistedRoomRecord = {
@@ -63,6 +62,7 @@ type PersistedPlayback = Partial<PlaybackSnapshot> & {
   newMemberPermissions?: unknown;
   memberPermissionProfiles?: unknown;
   radioAutopilot?: unknown;
+  requests?: unknown;
 };
 
 export function serializePlaybackForPersistence(
@@ -94,8 +94,8 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
     persistedPlayback.radioAutopilot,
     persisted.id
   );
-  const requests = Array.isArray((persistedPlayback as { requests?: unknown }).requests)
-    ? (persistedPlayback as { requests: RoomRequest[] }).requests
+  const requests = Array.isArray(persistedPlayback.requests)
+    ? (persistedPlayback.requests as RoomRequest[])
     : [];
   const record = {
     room: {
@@ -119,7 +119,6 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
           nickname: member.nickname ?? "",
           role,
           joinedAt: member.joinedAt ?? new Date(0).toISOString(),
-          peerId: null,
           presenceState: member.presenceState ?? "offline",
           permissions: memberPermissionProfiles[member.id ?? ""] ?? {
             ...defaultRoomMemberPermissions,
@@ -128,14 +127,9 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
         };
       }),
       playback: {
-        status: persistedPlayback.status ?? "paused",
+        status: persistedPlayback.status === "playing" ? "playing" : "paused",
         currentTrackId: persistedPlayback.currentTrackId ?? null,
         currentQueueItemId: persistedPlayback.currentQueueItemId ?? null,
-        playbackAssetId: persistedPlayback.playbackAssetId ?? null,
-        startAt: persistedPlayback.startAt ?? null,
-        sourceSessionId: persistedPlayback.sourceSessionId ?? persisted.hostId,
-        sourcePeerId: persistedPlayback.sourcePeerId ?? null,
-        sourceTrackId: persistedPlayback.sourceTrackId ?? persistedPlayback.currentTrackId ?? null,
         positionMs: persistedPlayback.positionMs ?? 0,
         startedAt: persistedPlayback.startedAt ?? null,
         queueVersion: persistedPlayback.queueVersion ?? 1,
@@ -143,7 +137,9 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
         mediaEpoch: persistedPlayback.mediaEpoch ?? 0,
         playbackMode: persistedPlayback.playbackMode ?? "sequence",
         shuffleBagTrackIds: Array.isArray(persistedPlayback.shuffleBagTrackIds)
-          ? persistedPlayback.shuffleBagTrackIds.filter((trackId): trackId is string => typeof trackId === "string")
+          ? persistedPlayback.shuffleBagTrackIds.filter(
+              (trackId): trackId is string => typeof trackId === "string"
+            )
           : [],
         nextQueueItemId: persistedPlayback.nextQueueItemId ?? null
       },
@@ -153,8 +149,8 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
     passwordHash: persisted.passwordHash ?? null,
     tracks: persisted.tracks,
     queue: persisted.queue,
-    memberPermissionProfiles
-    ,requests
+    memberPermissionProfiles,
+    requests
   };
 
   const normalized = normalizeRoomRecord(record);
@@ -164,18 +160,12 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
   return normalized;
 }
 
-/**
- * Room records outlive the playback/provider implementation that created them.
- * Keep the room discoverable when a legacy track contains an obsolete asset
- * manifest, while ensuring that incompatible assets are never selected by the
- * current playback runtime.
- */
 export function normalizeRoomRecord(value: unknown): RoomRecord | null {
   if (!isRecord(value)) {
     return null;
   }
 
-  const roomResult = roomSchema.safeParse(upgradeLegacyRoomPayload(value.room));
+  const roomResult = roomSchema.safeParse(normalizeRoomPayload(value.room));
   if (!roomResult.success) {
     return null;
   }
@@ -198,18 +188,33 @@ export function normalizeRoomRecord(value: unknown): RoomRecord | null {
       ...member.permissions
     }
   }));
+
+  const playback = { ...roomResult.data.playback };
+  if (playback.currentTrackId && !trackIds.has(playback.currentTrackId)) {
+    playback.status = "paused";
+    playback.currentTrackId = null;
+    playback.currentQueueItemId = null;
+    playback.positionMs = 0;
+    playback.startedAt = null;
+  }
+
   const candidate = {
     room: {
       ...roomResult.data,
+      playback,
       members
     },
-    ...(value.passwordHash === undefined || value.passwordHash === null || typeof value.passwordHash === "string"
-      ? (value.passwordHash === undefined ? {} : { passwordHash: value.passwordHash })
+    ...(value.passwordHash === undefined ||
+    value.passwordHash === null ||
+    typeof value.passwordHash === "string"
+      ? value.passwordHash === undefined
+        ? {}
+        : { passwordHash: value.passwordHash }
       : {}),
     tracks,
     queue,
-    memberPermissionProfiles
-    ,requests: Array.isArray(value.requests) ? value.requests : []
+    memberPermissionProfiles,
+    requests: Array.isArray(value.requests) ? value.requests : []
   };
   const recordResult = roomRecordSchema.safeParse(candidate);
   return recordResult.success ? recordResult.data : null;
@@ -238,9 +243,10 @@ function normalizeMemberPermissionProfiles(
       continue;
     }
     if (!profiles[member.id]) {
-      profiles[member.id] = member.role === "host"
-        ? { ...defaultRoomMemberPermissions }
-        : { ...defaultRoomMemberPermissions, ...member.permissions };
+      profiles[member.id] =
+        member.role === "host"
+          ? { ...defaultRoomMemberPermissions }
+          : { ...defaultRoomMemberPermissions, ...member.permissions };
     }
   }
 
@@ -270,9 +276,7 @@ function resolveRoomRevision(
       ? persisted.roomRevision
       : persistedPlayback.roomRevision;
 
-  return typeof rawRoomRevision === "number"
-    ? Math.max(0, Math.floor(rawRoomRevision))
-    : 0;
+  return typeof rawRoomRevision === "number" ? Math.max(0, Math.floor(rawRoomRevision)) : 0;
 }
 
 function normalizeTracks(value: unknown): TrackMeta[] | null {
@@ -282,48 +286,13 @@ function normalizeTracks(value: unknown): TrackMeta[] | null {
 
   const tracks: TrackMeta[] = [];
   for (const track of value) {
-    const current = trackMetaSchema.safeParse(track);
-    if (current.success) {
-      tracks.push(current.data);
-      continue;
+    const parsed = trackMetaSchema.safeParse(track);
+    if (parsed.success) {
+      tracks.push(parsed.data);
     }
-
-    // Playback profiles and provider adapters are versioned independently of
-    // the room. A track with an obsolete asset can still be shown and replaced
-    // later, but its old asset must not be offered to the new decoder.
-    if (!isRecord(track)) {
-      return null;
-    }
-    const candidate =
-      track.sourceType === "local_upload" && track.sourceRef !== undefined
-        ? (({ sourceRef: _sourceRef, ...rest }) => rest)(track)
-        : track;
-    if (candidate !== track) {
-      const repaired = trackMetaSchema.safeParse(candidate);
-      if (repaired.success) {
-        tracks.push(repaired.data);
-        continue;
-      }
-    }
-    const { originalAsset: _originalAsset, playbackAsset: _playbackAsset, ...metadata } = candidate;
-    const legacyCompatible = trackMetaSchema.safeParse(metadata);
-    if (legacyCompatible.success) {
-      tracks.push(legacyCompatible.data);
-      continue;
-    }
-
-    // These providers were removed from the current server, but their room
-    // metadata is still safe to keep around for directory discovery.
-    if (typeof track.sourceType === "string" && legacyProviderTypes.has(track.sourceType)) {
-      continue;
-    }
-
-    return null;
   }
   return tracks;
 }
-
-const legacyProviderTypes = new Set(["spotify", "kugou", "kuwo", "taihe", "migu", "baidu"]);
 
 function normalizeQueue(value: unknown, trackIds: Set<string>): QueueItem[] {
   if (!Array.isArray(value)) {
@@ -331,7 +300,7 @@ function normalizeQueue(value: unknown, trackIds: Set<string>): QueueItem[] {
   }
 
   return value.flatMap((item) => {
-    const parsed = queueItemSchema.safeParse(upgradeLegacyQueueItem(item));
+    const parsed = queueItemSchema.safeParse(item);
     return parsed.success && trackIds.has(parsed.data.trackId) ? [parsed.data] : [];
   });
 }
@@ -353,14 +322,14 @@ function readPersistedRadioAutopilot(value: unknown, roomId: string) {
     return { ...inactiveRadioAutopilot };
   }
 
-  const parsed = radioAutopilotSchema.safeParse(normalizeLegacyRadioAutopilot(value));
+  const parsed = radioAutopilotSchema.safeParse(normalizeRadioAutopilot(value));
   if (!parsed.success) {
     throw new Error(`Invalid persisted radio autopilot state: ${roomId}`);
   }
   return parsed.data;
 }
 
-function upgradeLegacyRoomPayload(value: unknown) {
+function normalizeRoomPayload(value: unknown) {
   if (!isRecord(value)) {
     return value;
   }
@@ -368,34 +337,20 @@ function upgradeLegacyRoomPayload(value: unknown) {
   return {
     ...value,
     ...(value.roomType === undefined ? { roomType: "interactive" } : {}),
-    radioAutopilot: normalizeLegacyRadioAutopilot(value.radioAutopilot)
+    radioAutopilot: normalizeRadioAutopilot(value.radioAutopilot)
   };
 }
 
-function normalizeLegacyRadioAutopilot(value: unknown) {
+function normalizeRadioAutopilot(value: unknown) {
   if (value === undefined) {
     return { ...inactiveRadioAutopilot };
   }
 
-  // Older radio and request rooms persisted recommendation seed metadata
-  // alongside the only setting still supported by the current runtime.
   if (isRecord(value) && typeof value.enabled === "boolean") {
     return { enabled: value.enabled };
   }
 
   return value;
-}
-
-function upgradeLegacyQueueItem(value: unknown) {
-  if (!isRecord(value) || value.source !== undefined || value.sourceSeedTrackId !== undefined) {
-    return value;
-  }
-
-  return {
-    ...value,
-    source: "manual",
-    sourceSeedTrackId: null
-  };
 }
 
 function normalizeRoomMembers(members: RoomMember[]) {
@@ -413,9 +368,7 @@ function normalizeRoomMembers(members: RoomMember[]) {
       continue;
     }
 
-    const currentScore = presencePriority[current.presenceState] + (current.peerId ? 1 : 0);
-    const candidateScore = presencePriority[member.presenceState] + (member.peerId ? 1 : 0);
-    if (candidateScore >= currentScore) {
+    if (presencePriority[member.presenceState] >= presencePriority[current.presenceState]) {
       byMemberId.set(member.id, member);
     }
   }

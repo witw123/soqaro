@@ -11,9 +11,6 @@ function createPlaybackSnapshot(overrides: Partial<PlaybackSnapshot> = {}): Play
     status: "paused",
     currentTrackId: null,
     currentQueueItemId: null,
-    sourceSessionId: null,
-    sourcePeerId: null,
-    sourceTrackId: null,
     positionMs: 0,
     startedAt: null,
     queueVersion: 1,
@@ -47,7 +44,6 @@ function createRoomSnapshot(
           nickname: "Host",
           role: "host",
           joinedAt: "2026-04-04T00:00:00.000Z",
-          peerId: "peer-host",
           presenceState: "online"
         },
         {
@@ -55,7 +51,6 @@ function createRoomSnapshot(
           nickname: "Member",
           role: "member",
           joinedAt: "2026-04-04T00:01:00.000Z",
-          peerId: null,
           presenceState: "offline"
         }
       ],
@@ -76,13 +71,10 @@ function createRoomSnapshot(
         album: null,
         durationMs: 120_000,
         bitrate: 320_000,
-        fileHash: "hash_1",
-        mimeType: "audio/mpeg",
-        codec: null,
-        sizeBytes: 1024,
         artworkUrl: null,
         ownerNickname: "Host",
-        sourceType: "local_upload"
+        sourceType: "netease",
+        sourceRef: { provider: "netease", trackId: "1001" }
       }
     ],
     queue: queue ?? [
@@ -117,7 +109,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: "peer-host",
             presenceState: "online"
           },
           {
@@ -125,7 +116,6 @@ describe("roomStateReducer", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-04-04T00:01:00.000Z",
-            peerId: null,
             presenceState: "offline",
             permissions: { library: false, queue: false, player: false }
           }
@@ -147,7 +137,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: "peer-host",
             presenceState: "online"
           },
           {
@@ -155,7 +144,6 @@ describe("roomStateReducer", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-04-04T00:01:00.000Z",
-            peerId: "peer-member",
             presenceState: "online"
           }
         ],
@@ -163,8 +151,6 @@ describe("roomStateReducer", () => {
           status: "playing",
           currentTrackId: "track_1",
           currentQueueItemId: "queue_1",
-          sourceSessionId: "host",
-          sourcePeerId: "peer-host",
           positionMs: 32_000,
           startedAt: "2026-04-04T00:02:00.000Z",
           queueVersion: 2,
@@ -178,7 +164,7 @@ describe("roomStateReducer", () => {
 
     expect(state.snapshot?.room.playback.status).toBe("playing");
     expect(state.snapshot?.room.playback.positionMs).toBe(32_000);
-    expect(state.snapshot?.room.members[1]?.peerId).toBe("peer-member");
+    expect(state.snapshot?.room.members[1]?.presenceState).toBe("online");
     expect(state.snapshot?.room.members[1]?.permissions).toEqual({
       library: false,
       queue: false,
@@ -231,7 +217,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: null,
             presenceState: "offline"
           }
         ]
@@ -261,9 +246,6 @@ describe("roomStateReducer", () => {
           status: "playing",
           currentTrackId: "track_1",
           currentQueueItemId: "queue_1",
-          sourceSessionId: "host",
-          sourcePeerId: "peer-host",
-          sourceTrackId: "track_1",
           positionMs: 10_000,
           startedAt: "2026-04-17T00:00:00.000Z",
           queueVersion: 4,
@@ -276,9 +258,6 @@ describe("roomStateReducer", () => {
       status: "playing",
       currentTrackId: "track_1",
       currentQueueItemId: "queue_1",
-      sourceSessionId: "host",
-      sourcePeerId: "peer-host",
-      sourceTrackId: "track_1",
       positionMs: 60_000,
       startedAt: "2026-04-17T00:00:05.000Z",
       queueVersion: 5,
@@ -332,7 +311,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: "peer-host",
             presenceState: "online"
           },
           {
@@ -340,13 +318,11 @@ describe("roomStateReducer", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-04-04T00:01:00.000Z",
-            peerId: "peer-member",
             presenceState: "online"
           }
         ],
         playback: createPlaybackSnapshot({
-          queueVersion: 2,
-          sourceSessionId: "member"
+          queueVersion: 2
         }),
         presenceRevision: 10,
         roomRevision: 8
@@ -372,7 +348,6 @@ describe("roomStateReducer", () => {
                 nickname: "Host",
                 role: "host",
                 joinedAt: "2026-04-04T00:00:00.000Z",
-                peerId: "peer-host",
                 presenceState: "online"
               },
               {
@@ -380,7 +355,6 @@ describe("roomStateReducer", () => {
                 nickname: "Member",
                 role: "member",
                 joinedAt: "2026-04-04T00:01:00.000Z",
-                peerId: "peer-member",
                 presenceState: "online"
               }
             ]
@@ -396,7 +370,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: "peer-host",
             presenceState: "online"
           },
           {
@@ -404,7 +377,6 @@ describe("roomStateReducer", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-04-04T00:01:00.000Z",
-            peerId: null,
             presenceState: "offline"
           }
         ],
@@ -434,7 +406,6 @@ describe("roomStateReducer", () => {
                 nickname: "Host",
                 role: "host",
                 joinedAt: "2026-04-04T00:00:00.000Z",
-                peerId: "peer-host",
                 presenceState: "online"
               },
               {
@@ -442,7 +413,6 @@ describe("roomStateReducer", () => {
                 nickname: "Member",
                 role: "member",
                 joinedAt: "2026-04-04T00:01:00.000Z",
-                peerId: "peer-member",
                 presenceState: "online"
               }
             ]
@@ -461,7 +431,6 @@ describe("roomStateReducer", () => {
                 nickname: "Host",
                 role: "host",
                 joinedAt: "2026-04-04T00:00:00.000Z",
-                peerId: null,
                 presenceState: "offline"
               },
               {
@@ -469,7 +438,6 @@ describe("roomStateReducer", () => {
                 nickname: "Member",
                 role: "member",
                 joinedAt: "2026-04-04T00:01:00.000Z",
-                peerId: null,
                 presenceState: "offline"
               }
             ]
@@ -499,7 +467,6 @@ describe("roomStateReducer", () => {
                 nickname: "Host",
                 role: "host",
                 joinedAt: "2026-04-04T00:00:00.000Z",
-                peerId: "peer-host",
                 presenceState: "online"
               },
               {
@@ -507,7 +474,6 @@ describe("roomStateReducer", () => {
                 nickname: "Member",
                 role: "member",
                 joinedAt: "2026-04-04T00:01:00.000Z",
-                peerId: "peer-member",
                 presenceState: "online",
                 permissions: { library: false, queue: false, player: false }
               }
@@ -524,7 +490,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: "peer-host",
             presenceState: "online"
           },
           {
@@ -532,7 +497,6 @@ describe("roomStateReducer", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-04-04T00:01:00.000Z",
-            peerId: "peer-member",
             presenceState: "online",
             permissions: { library: true, queue: true, player: true }
           }
@@ -580,7 +544,6 @@ describe("roomStateReducer", () => {
             nickname: "Host",
             role: "host",
             joinedAt: "2026-04-04T00:00:00.000Z",
-            peerId: "peer-host",
             presenceState: "online"
           },
           {
@@ -588,7 +551,6 @@ describe("roomStateReducer", () => {
             nickname: "Member",
             role: "member",
             joinedAt: "2026-04-04T00:01:00.000Z",
-            peerId: "peer-member",
             presenceState: "online"
           }
         ],
@@ -596,9 +558,6 @@ describe("roomStateReducer", () => {
           status: "playing",
           currentTrackId: "track_1",
           currentQueueItemId: "queue_1",
-          sourceSessionId: "host",
-          sourcePeerId: "peer-host",
-          sourceTrackId: "track_1",
           positionMs: 44_000,
           startedAt: "2026-04-17T00:01:00.000Z",
           queueVersion: 3,
@@ -647,13 +606,10 @@ describe("roomStateReducer", () => {
             album: null,
             durationMs: 240_000,
             bitrate: 256_000,
-            fileHash: "hash_2",
-            mimeType: "audio/mpeg",
-            codec: null,
-            sizeBytes: 2048,
             artworkUrl: null,
             ownerNickname: "Member",
-            sourceType: "local_upload"
+            sourceType: "qqmusic",
+            sourceRef: { provider: "qqmusic", trackId: "002" }
           }
         ],
         queue: [],
@@ -695,9 +651,6 @@ describe("roomStateReducer", () => {
           status: "playing",
           currentTrackId: "track_1",
           currentQueueItemId: "queue_1",
-          sourceSessionId: "host",
-          sourcePeerId: "peer-host",
-          sourceTrackId: "track_1",
           positionMs: 12_000,
           startedAt: "2026-04-17T00:03:00.000Z",
           queueVersion: 3,
@@ -739,9 +692,6 @@ describe("roomStateReducer", () => {
           status: "playing",
           currentTrackId: "track_1",
           currentQueueItemId: "queue_1",
-          sourceSessionId: "host",
-          sourcePeerId: "peer-host",
-          sourceTrackId: "track_1",
           positionMs: 16_000,
           startedAt: "2026-04-17T00:04:00.000Z",
           queueVersion: 3,
@@ -769,9 +719,6 @@ describe("roomStateReducer", () => {
               status: "playing",
               currentTrackId: "track_1",
               currentQueueItemId: "queue_1",
-              sourceSessionId: "host",
-              sourcePeerId: "peer-host",
-              sourceTrackId: "track_1",
               queueVersion: 5,
               playbackRevision: 5,
               mediaEpoch: 3
@@ -788,9 +735,6 @@ describe("roomStateReducer", () => {
           status: "paused",
           currentTrackId: null,
           currentQueueItemId: null,
-          sourceSessionId: null,
-          sourcePeerId: null,
-          sourceTrackId: null,
           queueVersion: 4,
           playbackRevision: 4,
           mediaEpoch: 4
@@ -815,9 +759,6 @@ describe("roomStateReducer", () => {
               status: "playing",
               currentTrackId: "track_1",
               currentQueueItemId: "queue_1",
-              sourceSessionId: "host",
-              sourcePeerId: "peer-host",
-              sourceTrackId: "track_1",
               queueVersion: 5,
               playbackRevision: 5,
               mediaEpoch: 3
@@ -834,9 +775,6 @@ describe("roomStateReducer", () => {
           status: "paused",
           currentTrackId: null,
           currentQueueItemId: null,
-          sourceSessionId: null,
-          sourcePeerId: null,
-          sourceTrackId: null,
           queueVersion: 4,
           playbackRevision: 4,
           mediaEpoch: 4
@@ -860,9 +798,6 @@ describe("roomStateReducer", () => {
               status: "playing",
               currentTrackId: "track_1",
               currentQueueItemId: "queue_1",
-              sourceSessionId: "host",
-              sourcePeerId: "peer-host",
-              sourceTrackId: "track_1",
               queueVersion: 5,
               playbackRevision: 5,
               mediaEpoch: 3
@@ -878,9 +813,6 @@ describe("roomStateReducer", () => {
           status: "paused",
           currentTrackId: null,
           currentQueueItemId: null,
-          sourceSessionId: null,
-          sourcePeerId: null,
-          sourceTrackId: null,
           queueVersion: 4,
           playbackRevision: 4,
           mediaEpoch: 4

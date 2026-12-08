@@ -16,7 +16,6 @@ const ALL_MODELS = [
   "roomChatMessage",
   "operationalIncident",
   "roomTombstone",
-  "roomTrackDeletion",
   "systemAnnouncement",
   "neteaseAccount",
   "qqMusicAccount",
@@ -70,7 +69,7 @@ function buildMockPrisma(overrides: Record<string, unknown> = {}) {
 }
 
 describe("AdminDatabaseBackupService", () => {
-  it("exports all 21 tables with ISO dates and stringified BigInt values", async () => {
+  it("exports all 20 tables with ISO dates and stringified BigInt values", async () => {
     const { prisma, delegates } = buildMockPrisma();
     delegates.user.findMany.mockResolvedValue([
       {
@@ -108,7 +107,7 @@ describe("AdminDatabaseBackupService", () => {
     expect(backup.format).toBe(ADMIN_DATABASE_BACKUP_FORMAT);
     expect(backup.version).toBe(ADMIN_DATABASE_BACKUP_VERSION);
     expect(backup.exportedBy).toEqual({ userId: "user_1", username: "admin" });
-    expect(Object.keys(backup.tables)).toHaveLength(21);
+    expect(Object.keys(backup.tables)).toHaveLength(20);
     expect(backup.counts?.users).toBe(1);
     expect(backup.counts?.userTasteEvents).toBe(1);
     expect(backup.tables.users[0].createdAt).toBe("2026-01-01T00:00:00.000Z");

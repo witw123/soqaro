@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   extractApiErrorMessage,
-  resolveDownloadedAudioMimeType
+  resolveTrackAudioStreamUrl
 } from "./soqaro-api";
 
 describe("soqaro-api helpers", () => {
@@ -25,32 +25,33 @@ describe("soqaro-api helpers", () => {
     );
   });
 
-  it("detects QQ/NetEase audio from the payload instead of trusting a generic MIME", async () => {
-    await expect(
-      resolveDownloadedAudioMimeType(
-        new Blob([Uint8Array.of(0x66, 0x4c, 0x61, 0x43, 0x00)], {
-          type: "application/octet-stream"
-        }),
-        "application/octet-stream"
+  it("resolves direct streaming proxy URLs for all upstream providers", () => {
+    expect(
+      resolveTrackAudioStreamUrl(
+        { sourceType: "netease", sourceRef: { provider: "netease", trackId: "186016" } },
+        "exhigh"
       )
-    ).resolves.toBe("audio/flac");
+    ).toContain("/v1/providers/netease/tracks/186016/audio?quality=exhigh");
 
-    await expect(
-      resolveDownloadedAudioMimeType(
-        new Blob([Uint8Array.of(0x49, 0x44, 0x33, 0x04, 0x00)], {
-          type: "audio/mpeg"
-        }),
-        "audio/mpeg"
+    expect(
+      resolveTrackAudioStreamUrl(
+        { sourceType: "qqmusic", sourceRef: { provider: "qqmusic", trackId: "0039MnYb0qxYhV" } },
+        "lossless"
       )
-    ).resolves.toBe("audio/mpeg");
-  });
+    ).toContain("/v1/providers/qqmusic/tracks/0039MnYb0qxYhV/audio?quality=lossless");
 
-  it("rejects empty and HTML provider responses", async () => {
-    await expect(resolveDownloadedAudioMimeType(new Blob(), "audio/mpeg")).rejects.toThrow(
-      "音频为空"
-    );
-    await expect(
-      resolveDownloadedAudioMimeType(new Blob(["<html>error</html>"], { type: "text/html" }), "text/html")
-    ).rejects.toThrow("错误信息");
+    expect(
+      resolveTrackAudioStreamUrl({
+        sourceType: "bilibili",
+        sourceRef: { provider: "bilibili", trackId: "BV1xx411c7mD:12345" }
+      })
+    ).toContain("/v1/providers/bilibili/tracks/BV1xx411c7mD%3A12345/audio");
+
+    expect(
+      resolveTrackAudioStreamUrl({
+        sourceType: "alist",
+        sourceRef: { provider: "alist", trackId: "https://alist.example.com/music/song.flac" }
+      })
+    ).toContain("/v1/storage/alist/stream?url=https%3A%2F%2Falist.example.com%2Fmusic%2Fsong.flac");
   });
 });

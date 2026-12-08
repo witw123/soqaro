@@ -1,70 +1,22 @@
-import type { RemoteTrackSourceRef, TrackMeta, TrackSourceType } from "@soqaro/shared";
-import { SoqaroApiError, soqaroApi, resolveDownloadedAudioMimeType } from "@/lib/network/soqaro-api";
+import type { RemoteTrackSourceRef, TrackSourceType } from "@soqaro/shared";
+import { SoqaroApiError, soqaroApi } from "@/lib/network/soqaro-api";
 import { toUserFacingError } from "@/lib/domain/soqaro-ui";
 import { fetchProviderLyricsCached } from "@/features/playback/lyrics";
-import { getAssetUnitIndexes } from "@/features/library/indexeddb";
-import { playbackProfileId } from "@/features/library/audio-asset-builder";
 
 export function buildProviderSourceRef(
-  sourceType: Exclude<TrackSourceType, "local_upload">,
+  sourceType: TrackSourceType,
   trackId: string
 ): RemoteTrackSourceRef {
-  return { provider: sourceType, trackId } as RemoteTrackSourceRef;
+  return { provider: sourceType, trackId };
 }
 
-export function sourceTypeLabel(sourceType: Exclude<TrackSourceType, "local_upload">) {
+export function sourceTypeLabel(sourceType: TrackSourceType) {
   return {
-    netease: "网易云",
+    netease: "网易云音乐",
     qqmusic: "QQ 音乐",
     bilibili: "哔哩哔哩",
     alist: "Alist 网盘"
   }[sourceType];
-}
-
-export async function hasUsableLocalPlaybackAsset(track: TrackMeta) {
-  const playbackAsset = track.playbackAsset;
-  if (
-    !playbackAsset ||
-    playbackAsset.profileId !== playbackProfileId ||
-    playbackAsset.unitCount <= 0
-  ) {
-    return false;
-  }
-
-  const indexes = await getAssetUnitIndexes(playbackAsset.assetId);
-  if (indexes.length < playbackAsset.unitCount) {
-    return false;
-  }
-  const indexSet = new Set(indexes);
-  for (let index = 0; index < playbackAsset.unitCount; index += 1) {
-    if (!indexSet.has(index)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-export async function resolveImportedAudioMimeType(file: Blob) {
-  return resolveDownloadedAudioMimeType(file, file.type);
-}
-
-export function extensionForImportedMimeType(mimeType: string) {
-  if (mimeType === "audio/flac") return "flac";
-  if (mimeType === "audio/wav") return "wav";
-  if (
-    mimeType === "audio/mp4" ||
-    mimeType === "audio/m4a" ||
-    mimeType === "audio/x-m4a" ||
-    mimeType === "audio/aac" ||
-    mimeType === "video/mp4"
-  ) {
-    return "m4a";
-  }
-  return "mp3";
-}
-
-export function sanitizeFileName(value: string, sourceType: TrackSourceType) {
-  return value.replace(/[\\/:*?"<>|]+/g, " ").trim() || `${sourceType}-track`;
 }
 
 export async function resolveImportedLyrics(input: {
@@ -128,28 +80,34 @@ export type ProviderLyricsPayload = {
 
 export async function requestProviderLyricsPayload(
   provider: string,
-  trackId: string
+  trackId: string,
+  timeoutMs = 4000
 ): Promise<ProviderLyricsPayload | null> {
   if (provider !== "netease" && provider !== "qqmusic" && provider !== "bilibili") {
     return null;
   }
   try {
-    const response = await fetchProviderLyricsCached(provider, trackId);
+    const response = await Promise.race([
+      fetchProviderLyricsCached(provider, trackId),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs))
+    ]);
+    if (!response) return null;
     const lyrics = (response.wordSyncedLyric ?? response.plainLyric)?.trim();
     return {
       lyrics: lyrics ? lyrics.slice(0, 100_000) : null,
-      translatedLyrics: response.translatedLyric?.trim() ? response.translatedLyric.trim().slice(0, 100_000) : null,
-      romanizedLyrics: response.romanizedLyric?.trim() ? response.romanizedLyric.trim().slice(0, 100_000) : null
+      translatedLyrics: response.translatedLyric?.trim()
+        ? response.translatedLyric.trim().slice(0, 100_000)
+        : null,
+      romanizedLyrics: response.romanizedLyric?.trim()
+        ? response.romanizedLyric.trim().slice(0, 100_000)
+        : null
     };
   } catch {
     return null;
   }
 }
 
-export async function requestProviderLyrics(
-  provider: string,
-  trackId: string
-) {
+export async function requestProviderLyrics(provider: string, trackId: string) {
   const payload = await requestProviderLyricsPayload(provider, trackId);
   return payload?.lyrics ?? null;
 }
@@ -190,9 +148,6 @@ export function toProviderImportErrorMessage(error: unknown) {
     if (error.code === "NETEASE_AUDIO_UNSUPPORTED" || error.code === "QQMUSIC_AUDIO_UNSUPPORTED") {
       return "平台返回了当前播放器不支持的音频格式。";
     }
-    if (error.code === "NETEASE_IMPORT_TOO_LARGE" || error.code === "QQMUSIC_IMPORT_TOO_LARGE") {
-      return "歌曲文件过大，无法导入。";
-    }
     if (error.code === "NETEASE_ACCOUNT_REQUIRED" || error.code === "NETEASE_AUTH_EXPIRED") {
       return "请先绑定或重新登录网易云音乐账号。";
     }
@@ -212,12 +167,12 @@ export function toProviderImportErrorMessage(error: unknown) {
       return "请求过于频繁，请稍后再试。";
     }
     if (error.code === "INTERNAL_ERROR") {
-      return "服务器处理歌曲导入时出现异常，请稍后重试。";
+      return "服务器处理歌曲添加时出现异常，请稍后重试。";
     }
   }
   if (error instanceof Error) {
     const translated = toUserFacingError(error);
-    return translated || "音乐平台导入失败，请稍后重试。";
+    return translated || "添加歌曲失败，请稍后重试。";
   }
-  return "音乐平台导入失败，请稍后重试。";
+  return "添加歌曲失败，请稍后重试。";
 }

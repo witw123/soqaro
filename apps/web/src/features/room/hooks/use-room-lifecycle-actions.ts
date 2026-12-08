@@ -6,7 +6,6 @@ import type { Playlist } from "@soqaro/shared";
 import type { Route } from "next";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import type { RoomStateEvent } from "@/features/room/room-state-reducer";
-import { roomAudioOutput } from "@/features/playback/room-audio-output";
 import { clearAwayRoomId } from "@/lib/domain/away-room";
 import { closeDesktopLyricsNative } from "@/features/playback/desktop-lyrics-context";
 import { runRoomViewTransition } from "@/lib/ui/room-view-transition";
@@ -24,7 +23,6 @@ type UseRoomLifecycleActionsInput = {
   router: RoomRouter;
   clearIdentity: () => void;
   resetPlayerSurface: () => void;
-  resetRealtimePeer: () => void;
   setSuppressRoomRecovery: Dispatch<SetStateAction<boolean>>;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
   setPlaylists: Dispatch<SetStateAction<Playlist[]>>;
@@ -41,7 +39,6 @@ export function useRoomLifecycleActions({
   router,
   clearIdentity,
   resetPlayerSurface,
-  resetRealtimePeer,
   setSuppressRoomRecovery,
   dispatchRoomStateEvent,
   setPlaylists,
@@ -52,9 +49,7 @@ export function useRoomLifecycleActions({
   const handleClearIdentity = useCallback(() => {
     setSuppressRoomRecovery(true);
     resetPlayerSurface();
-    roomAudioOutput.releaseRoomAudioSession();
     closeDesktopLyricsNative();
-    resetRealtimePeer();
     clearIdentity();
     clearAwayRoomId();
     dispatchRoomStateEvent({ type: "local-reset" });
@@ -64,7 +59,6 @@ export function useRoomLifecycleActions({
     clearIdentity,
     dispatchRoomStateEvent,
     resetPlayerSurface,
-    resetRealtimePeer,
     setPlaylists,
     setSuppressRoomRecovery
   ]);

@@ -1,7 +1,5 @@
 ﻿import { RedisService } from "../../../infra/redis/redis.service";
 import { RoomTerminationStore } from "./room-termination.store";
-import { RoomTrackDeletionStore } from "./room-track-deletion.store";
-import type { RoomTrackDeletion } from "@soqaro/shared";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { stripNullBytes } from "../../../common/validation/strip-null-bytes";
 import {
@@ -14,7 +12,6 @@ import {
 export class RoomRecordRepository {
 
   private readonly terminationStore: RoomTerminationStore;
-  private readonly trackDeletionStore: RoomTrackDeletionStore;
 
   /** Freshness token per cached record, used to skip re-parsing unchanged DB rows. */
   private readonly cacheMeta = new Map<string, { roomRevision: number; updatedAtMs: number }>();
@@ -34,7 +31,6 @@ export class RoomRecordRepository {
     private readonly sessionRecentRoomTtlSeconds: number
   ) {
     this.terminationStore = new RoomTerminationStore(prisma, redis);
-    this.trackDeletionStore = new RoomTrackDeletionStore(prisma, redis);
   }
 
   async findByJoinCode(joinCode: string) {
@@ -268,14 +264,6 @@ export class RoomRecordRepository {
 
   getRoomTermination(roomId: string) {
     return this.terminationStore.getRoomTermination(roomId);
-  }
-
-  recordTrackDeletion(deletion: RoomTrackDeletion) {
-    return this.trackDeletionStore.recordTrackDeletion(deletion);
-  }
-
-  listTrackDeletions(roomId: string, sinceRevision = 0) {
-    return this.trackDeletionStore.listTrackDeletions(roomId, sinceRevision);
   }
 
   private listTerminatedRoomIds() {

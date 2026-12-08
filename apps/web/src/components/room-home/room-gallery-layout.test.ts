@@ -43,6 +43,7 @@ function makeRoom(
       directoryNowPlaying: overrides.playing
         ? { title: "Track", artist: "Artist", artworkUrl: null }
         : null,
+      directoryRequiredProviders: [],
       playbackStatus: overrides.playing ? "playing" : "paused"
     }
   };

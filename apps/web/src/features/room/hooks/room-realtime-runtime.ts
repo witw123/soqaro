@@ -1,20 +1,15 @@
 ﻿"use client";
 
-import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import type { Dispatch, MutableRefObject } from "react";
 import type {
   AuthSession,
-  PeerDiagnosticsSnapshot,
-  PeerSignalMessage,
   RoomSubscribeAckPayload,
   RoomClockAckPayload,
-  RoomTrackDeletedPayload,
   RoomSnapshotMissingPayload,
   RoomSnapshot,
   RoomChatMessage
 } from "@soqaro/shared";
 import { createRoomSocket, type RoomSocket } from "@/lib/network/ws-client";
-import type { P2PMesh, RemoteAudioTrackListener } from "@/features/p2p";
-import { createRoomDataMeshRuntime } from "./use-room-data-mesh";
 import type { RoomSnapshotResyncReason } from "@/features/room/room-snapshot-resync";
 import type { RoomStateEvent } from "@/features/room/room-state-reducer";
 import { calibrateRoomPlaybackClock } from "@/features/playback/room-playback-clock";
@@ -25,42 +20,25 @@ import {
   notifyRoomMemberPresence
 } from "@/features/playback/system-notifications";
 import {
-  setTrackAssetPreparationState,
-  setTrackUnavailableReason
-} from "@/features/room/playback/room-track-asset-preparation";
-import type {
-  PlaybackRecoveryRecommendation,
-  RoomDataMeshDiagnosticsRefs
-} from "./room-runtime-types";
-import {
   buildRoomSubscribePayload,
   createRoomRealtimeEventGate,
-  shouldAcceptIncomingPeerSignal,
   shouldExitRoomOnSnapshotMissing,
   shouldResyncSnapshotForPlaybackPatch
 } from "./room-realtime-policy";
 
 const subscribeAckTimeoutMs = 4_000;
 const subscribeRetryBackoffMs = [200, 500, 1_000, 2_000, 4_000] as const;
-
-// The room playback clock is a one-shot offset calibrated only at subscribe
-// time. Client clocks drift and the offset is never re-converged, which makes
-// a member's shared position estimate diverge from the audible audio (progress
-// bar runs ahead of / behind sound). Recalibrate on an interval so the offset
-// tracks the server clock instead of drifting until the next resubscribe.
 const roomClockCalibrationIntervalMs = 60_000;
+
 function applyRoomSubscribeBootstrap(input: {
   ack: RoomSubscribeAckPayload;
   activeRouteRoomIdRef: MutableRefObject<string | null>;
   currentRoomRef: MutableRefObject<RoomSnapshot | null>;
-  recoveryGenerationRef: MutableRefObject<number | null>;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
 }) {
   if (!input.ack.bootstrap || input.ack.bootstrap.roomId !== input.activeRouteRoomIdRef.current) {
     return false;
   }
-
-  input.recoveryGenerationRef.current = input.ack.recoveryGeneration ?? null;
 
   const currentMembers = input.currentRoomRef.current?.room.members ?? [];
   const mergedMembers = input.ack.bootstrap.members.map((member) => {
@@ -70,7 +48,6 @@ function applyRoomSubscribeBootstrap(input: {
       nickname: existing?.nickname ?? (member.role === "host" ? "房主" : "成员"),
       role: member.role,
       joinedAt: existing?.joinedAt ?? new Date().toISOString(),
-      peerId: member.peerId ?? null,
       presenceState: member.presenceState
     };
   });
@@ -89,352 +66,35 @@ function applyRoomSubscribeBootstrap(input: {
 
 export function createRoomSocketRuntime(input: {
   socketRef: MutableRefObject<RoomSocket | null>;
-  recordPeerDiagnosticRef: RoomDataMeshDiagnosticsRefs["recordPeerDiagnosticRef"];
 }) {
   const socket = createRoomSocket();
   input.socketRef.current = socket;
-
-  const emitPeerSignal = (payload: PeerSignalMessage) => {
-    const linkKind = payload.linkKind ?? "data";
-    input.recordPeerDiagnosticRef.current({
-      peerId: payload.toPeerId,
-      channelKind: linkKind,
-      direction: "sent",
-      event: payload.type,
-      summary: `向 ${payload.toPeerId} 发送 ${linkKind} ${payload.type}`,
-      update: (snapshot: PeerDiagnosticsSnapshot) => ({
-        ...snapshot,
-        signalStats: {
-          ...snapshot.signalStats,
-          sentOffers: snapshot.signalStats.sentOffers + (payload.type === "offer" ? 1 : 0),
-          sentAnswers: snapshot.signalStats.sentAnswers + (payload.type === "answer" ? 1 : 0),
-          sentCandidates:
-            snapshot.signalStats.sentCandidates + (payload.type === "candidate" ? 1 : 0)
-        }
-      })
-    });
-    socket.emit("peer.signal", payload);
-  };
-
-  const handleSignalFailure = (payload: PeerSignalMessage, error: unknown) => {
-    const linkKind = payload.linkKind ?? "data";
-    input.recordPeerDiagnosticRef.current({
-      peerId: payload.fromPeerId,
-      channelKind: linkKind,
-      direction: "local",
-      event: "signal-handle-failed",
-      summary: `Failed to apply ${linkKind} ${payload.type} from ${payload.fromPeerId}: ${String(error)}`,
-      level: "error"
-    });
-  };
-
-  return {
-    socket,
-    emitPeerSignal,
-    handleSignalFailure
-  };
+  return { socket };
 }
 
 type RoomRealtimeRuntimeInput = {
   roomId: string;
-  peerId: string;
-  iceServersRef: MutableRefObject<RTCIceServer[]>;
   socketRef: MutableRefObject<RoomSocket | null>;
-  meshRef: MutableRefObject<P2PMesh | null>;
-  localAudibleRef: MutableRefObject<boolean | null>;
   currentRoomRef: MutableRefObject<RoomSnapshot | null>;
-  updatePeerBufferedAmountRef: MutableRefObject<(peerId: string, bufferedAmountBytes: number) => void>;
-  setConnectedPeers: Dispatch<SetStateAction<string[]>>;
-  isPageVisible: boolean;
-  playbackStatus: RoomSnapshot["room"]["playback"]["status"] | null | undefined;
-  currentTrackId: string | null | undefined;
-  queuePlaybackRecoveryRecommendation?: (recommendation: PlaybackRecoveryRecommendation) => void;
   resubscribeRoomRef: MutableRefObject<(() => void) | null>;
   activeSessionRef: MutableRefObject<AuthSession | null>;
   activeRouteRoomIdRef: MutableRefObject<string | null>;
   requestRoomSnapshotResyncRef: MutableRefObject<
     (reason: RoomSnapshotResyncReason, roomId?: string | null) => Promise<void>
   >;
-  deleteRoomTrackArtifactsRef: MutableRefObject<(trackIds: string[], roomId?: string, deleteRoomSnapshot?: boolean) => Promise<void> | void>;
   lastRealtimeRoomEventAtRef: MutableRefObject<number>;
-  recoveryGenerationRef: MutableRefObject<number | null>;
   stopPresenceHeartbeat: () => void;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
-  setMediaConnectedPeers: Dispatch<SetStateAction<string[]>>;
-  setStatusMessage: (value: string) => void;
   startPresenceHeartbeatRef: MutableRefObject<() => void>;
   exitCurrentRoomRef: MutableRefObject<(message: string) => void>;
-  shouldAcceptIncomingPeerSignalRecoveryGeneration: (input: {
-    payloadRecoveryGeneration: number | null | undefined;
-    currentRecoveryGeneration: number | null;
-  }) => boolean;
-  onRemoteAudioTrack?: RemoteAudioTrackListener;
-} & RoomDataMeshDiagnosticsRefs;
-
-type RoomSocketHandlersInput = RoomRealtimeRuntimeInput & {
-  socket: RoomSocket;
-  mesh: P2PMesh;
-  resyncRealtimePeers: (members?: Array<{ peerId: string | null }>) => void;
-  handleSignalFailure: (payload: PeerSignalMessage, error: unknown) => void;
 };
 
 export function createRoomRealtimeRuntime(input: RoomRealtimeRuntimeInput) {
-  const { socket, emitPeerSignal, handleSignalFailure } = createRoomSocketRuntime({
-    socketRef: input.socketRef,
-    recordPeerDiagnosticRef: input.recordPeerDiagnosticRef
+  const { socket } = createRoomSocketRuntime({
+    socketRef: input.socketRef
   });
-  const { mesh, resyncRealtimePeers } = createRoomDataMeshRuntime({
-    roomId: input.roomId,
-    peerId: input.peerId,
-    emitPeerSignal,
-    iceServersRef: input.iceServersRef,
-    meshRef: input.meshRef,
-    localAudibleRef: input.localAudibleRef,
-    currentRoomRef: input.currentRoomRef,
-    recordPeerDiagnosticRef: input.recordPeerDiagnosticRef,
-    updatePeerBufferedAmountRef: input.updatePeerBufferedAmountRef,
-    updateDataTransportStatsRef: input.updateDataTransportStatsRef,
-    updateMediaTransportStatsRef: input.updateMediaTransportStatsRef,
-    connectionSupervisorStatesRef: input.connectionSupervisorStatesRef,
-    updateConnectionSupervisorSignalState: input.updateConnectionSupervisorSignalState,
-    updateConnectionSupervisorTransportStats: input.updateConnectionSupervisorTransportStats,
-    withResolvedTransportHealth: input.withResolvedTransportHealth,
-    withSupervisorDiagnosticPatch: input.withSupervisorDiagnosticPatch,
-    setConnectedPeers: input.setConnectedPeers,
-    setMediaConnectedPeers: input.setMediaConnectedPeers,
-    isPageVisible: input.isPageVisible,
-    playbackStatus: input.playbackStatus,
-    currentTrackId: input.currentTrackId,
-    queuePlaybackRecoveryRecommendation: input.queuePlaybackRecoveryRecommendation,
-    onRemoteAudioTrack: input.onRemoteAudioTrack,
-    reportMeshResyncFailure: (error) => {
-      input.recordPeerDiagnosticRef.current({
-        peerId: "system",
-        channelKind: "system",
-        direction: "local",
-        event: "mesh-resync-failed",
-        summary: `Failed to resync data peers: ${String(error)}`,
-        level: "error"
-      });
-    }
-  });
-
-  return attachRoomSocketHandlers({
-    ...input,
-    socket,
-    mesh,
-    resyncRealtimePeers,
-    handleSignalFailure
-  });
+  return attachRoomSocketHandlers({ ...input, socket });
 }
-
-function attachRoomSocketHandlers(input: RoomSocketHandlersInput) {
-  const socket = input.socket;
-  const realtimeEventGate = createRoomRealtimeEventGate(input.currentRoomRef.current);
-  let subscribeRetryId: number | null = null;
-  let subscribeAckTimeoutId: number | null = null;
-  let subscribeRequestSequence = 0;
-  let clockCalibrationIntervalId: number | null = null;
-
-  const stopClockCalibrationInterval = () => {
-    if (clockCalibrationIntervalId !== null) {
-      window.clearInterval(clockCalibrationIntervalId);
-      clockCalibrationIntervalId = null;
-    }
-  };
-
-  const startClockCalibrationInterval = () => {
-    if (clockCalibrationIntervalId !== null) {
-      return;
-    }
-    clockCalibrationIntervalId = window.setInterval(() => {
-      const currentSocket = input.socketRef.current;
-      if (!currentSocket?.connected) {
-        return;
-      }
-      const requestStartedAtMs = Date.now();
-      currentSocket.emit(
-        "room.clock",
-        { roomId: input.roomId },
-        (ack?: RoomClockAckPayload) => {
-          if (!ack?.serverNow) {
-            return;
-          }
-          calibrateRoomPlaybackClock({
-            serverNow: ack.serverNow,
-            requestStartedAtMs,
-            responseReceivedAtMs: Date.now()
-          });
-        }
-      );
-    }, roomClockCalibrationIntervalMs);
-  };
-
-  const clearSubscribeTimers = () => {
-    if (subscribeRetryId !== null) {
-      window.clearTimeout(subscribeRetryId);
-      subscribeRetryId = null;
-    }
-    if (subscribeAckTimeoutId !== null) {
-      window.clearTimeout(subscribeAckTimeoutId);
-      subscribeAckTimeoutId = null;
-    }
-  };
-
-  const scheduleSubscribeRetry = (attempt: number) => {
-    if (subscribeRetryId !== null) {
-      return;
-    }
-    const delayMs =
-      subscribeRetryBackoffMs[Math.min(attempt, subscribeRetryBackoffMs.length - 1)] ??
-      subscribeRetryBackoffMs[subscribeRetryBackoffMs.length - 1];
-    subscribeRetryId = window.setTimeout(() => {
-      subscribeRetryId = null;
-      subscribeToRoom(attempt);
-    }, delayMs);
-  };
-
-  const subscribeToRoom = (attempt = 0) => {
-    const activeSessionId = input.activeSessionRef.current?.userId;
-    if (!activeSessionId || input.activeRouteRoomIdRef.current !== input.roomId) {
-      return;
-    }
-
-    if (subscribeAckTimeoutId !== null) {
-      window.clearTimeout(subscribeAckTimeoutId);
-    }
-    subscribeAckTimeoutId = window.setTimeout(() => {
-      subscribeAckTimeoutId = null;
-      scheduleSubscribeRetry(attempt + 1);
-    }, subscribeAckTimeoutMs);
-
-    const subscribeStartedAtMs = Date.now();
-    const requestSequence = ++subscribeRequestSequence;
-    socket.emit(
-      "room.subscribe",
-      buildRoomSubscribePayload({
-        roomId: input.roomId,
-        peerId: input.peerId,
-        sessionId: activeSessionId
-      }),
-      (ack: RoomSubscribeAckPayload) => {
-        if (requestSequence !== subscribeRequestSequence) {
-          return;
-        }
-        const subscribeCompletedAtMs = Date.now();
-        calibrateRoomPlaybackClock({
-          serverNow: ack.serverNow,
-          requestStartedAtMs: subscribeStartedAtMs,
-          responseReceivedAtMs: subscribeCompletedAtMs
-        });
-        if (subscribeAckTimeoutId !== null) {
-          window.clearTimeout(subscribeAckTimeoutId);
-          subscribeAckTimeoutId = null;
-        }
-
-        if (!ack.ok) {
-          scheduleSubscribeRetry(attempt + 1);
-          return;
-        }
-
-        const bootstrapApplied = applyRoomSubscribeBootstrap({
-          ack,
-          activeRouteRoomIdRef: input.activeRouteRoomIdRef,
-          currentRoomRef: input.currentRoomRef,
-          recoveryGenerationRef: input.recoveryGenerationRef,
-          dispatchRoomStateEvent: input.dispatchRoomStateEvent
-        });
-        if (bootstrapApplied) {
-          // The subscribe ack is the first authoritative source of live peer
-          // ids after a join/reconnect. Sync immediately so media negotiation
-          // does not depend on a later room snapshot or presence patch.
-          input.resyncRealtimePeers(ack.bootstrap?.members ?? []);
-          input.startPresenceHeartbeatRef.current();
-          startClockCalibrationInterval();
-        }
-      }
-    );
-  };
-
-  input.resubscribeRoomRef.current = () => {
-    clearSubscribeTimers();
-    if (!socket.connected) {
-      // Socket.IO will perform the subscribe on its connect callback. Do not
-      // buffer a second room.subscribe packet while the transport is down.
-      socket.connect();
-      return;
-    }
-    subscribeToRoom();
-    void input.requestRoomSnapshotResyncRef.current("subscribe-ack", input.roomId);
-  };
-
-  socket.on("connect", () => {
-    subscribeToRoom();
-    input.resyncRealtimePeers();
-    void input.requestRoomSnapshotResyncRef.current("socket-connect", input.roomId);
-  });
-
-  socket.on("room.snapshot", (snapshot: RoomSnapshot) => {
-    if (snapshot.room.id !== input.roomId || input.activeRouteRoomIdRef.current !== input.roomId) {
-      return;
-    }
-
-    const currentSnapshot = input.currentRoomRef.current;
-    input.dispatchRoomStateEvent({
-      type: "server-snapshot",
-      snapshot
-    });
-    if (
-      !realtimeEventGate.acceptRoomRevision(
-        snapshot.room.roomRevision,
-        currentSnapshot
-      )
-    ) {
-      return;
-    }
-    realtimeEventGate.acceptPlayback(snapshot.room.playback, currentSnapshot);
-    realtimeEventGate.acceptPresenceRevision(
-      snapshot.room.presenceRevision,
-      currentSnapshot,
-      true,
-      snapshot.room.roomRevision
-    );
-    input.lastRealtimeRoomEventAtRef.current = Date.now();
-    // A full snapshot is authoritative for both room state and the live peer
-    // topology. Reconcile it even when the React ref still contains the
-    // previous snapshot, otherwise a missed presence event can leave the
-    // media peer absent while the data peer remains visible.
-    input.resyncRealtimePeers(snapshot.room.members);
-  });
-
-  socket.on("room.playback.patch", ({ playback, roomRevision }) => {
-    if (input.activeRouteRoomIdRef.current !== input.roomId) {
-      return;
-    }
-    const currentSnapshot = input.currentRoomRef.current;
-    input.dispatchRoomStateEvent({
-      type: "server-playback-patch",
-      roomId: input.roomId,
-      playback,
-      roomRevision
-    });
-    if (!currentSnapshot) {
-      void input.requestRoomSnapshotResyncRef.current("realtime-room-event", input.roomId);
-      return;
-    }
-    const playbackAcceptance = realtimeEventGate.acceptPlayback(playback, currentSnapshot);
-    if (!playbackAcceptance.accepted) {
-      return;
-    }
-    if (
-      shouldResyncSnapshotForPlaybackPatch({
-        currentSnapshot,
-        playback
-      })
-    ) {
-      void input.requestRoomSnapshotResyncRef.current("realtime-room-event", input.roomId);
-    }
-  });
 
 function notifyNewlyAddedQueueItems(input: {
   incomingQueue: RoomSnapshot["queue"];
@@ -537,6 +197,192 @@ function notifyMemberPresenceChanges(input: {
   }
 }
 
+function attachRoomSocketHandlers(
+  input: RoomRealtimeRuntimeInput & { socket: RoomSocket }
+) {
+  const socket = input.socket;
+  const realtimeEventGate = createRoomRealtimeEventGate(input.currentRoomRef.current);
+  let subscribeRetryId: number | null = null;
+  let subscribeAckTimeoutId: number | null = null;
+  let subscribeRequestSequence = 0;
+  let clockCalibrationIntervalId: number | null = null;
+
+  const stopClockCalibrationInterval = () => {
+    if (clockCalibrationIntervalId !== null) {
+      window.clearInterval(clockCalibrationIntervalId);
+      clockCalibrationIntervalId = null;
+    }
+  };
+
+  const startClockCalibrationInterval = () => {
+    if (clockCalibrationIntervalId !== null) {
+      return;
+    }
+    clockCalibrationIntervalId = window.setInterval(() => {
+      const currentSocket = input.socketRef.current;
+      if (!currentSocket?.connected) {
+        return;
+      }
+      const requestStartedAtMs = Date.now();
+      currentSocket.emit(
+        "room.clock",
+        { roomId: input.roomId },
+        (ack?: RoomClockAckPayload) => {
+          if (!ack?.serverNow) {
+            return;
+          }
+          calibrateRoomPlaybackClock({
+            serverNow: ack.serverNow,
+            requestStartedAtMs,
+            responseReceivedAtMs: Date.now()
+          });
+        }
+      );
+    }, roomClockCalibrationIntervalMs);
+  };
+
+  const clearSubscribeTimers = () => {
+    if (subscribeRetryId !== null) {
+      window.clearTimeout(subscribeRetryId);
+      subscribeRetryId = null;
+    }
+    if (subscribeAckTimeoutId !== null) {
+      window.clearTimeout(subscribeAckTimeoutId);
+      subscribeAckTimeoutId = null;
+    }
+  };
+
+  const scheduleSubscribeRetry = (attempt: number) => {
+    if (subscribeRetryId !== null) {
+      return;
+    }
+    const delayMs =
+      subscribeRetryBackoffMs[Math.min(attempt, subscribeRetryBackoffMs.length - 1)] ??
+      subscribeRetryBackoffMs[subscribeRetryBackoffMs.length - 1];
+    subscribeRetryId = window.setTimeout(() => {
+      subscribeRetryId = null;
+      subscribeToRoom(attempt);
+    }, delayMs);
+  };
+
+  const subscribeToRoom = (attempt = 0) => {
+    const activeSessionId = input.activeSessionRef.current?.userId;
+    if (!activeSessionId || input.activeRouteRoomIdRef.current !== input.roomId) {
+      return;
+    }
+
+    if (subscribeAckTimeoutId !== null) {
+      window.clearTimeout(subscribeAckTimeoutId);
+    }
+    subscribeAckTimeoutId = window.setTimeout(() => {
+      subscribeAckTimeoutId = null;
+      scheduleSubscribeRetry(attempt + 1);
+    }, subscribeAckTimeoutMs);
+
+    const subscribeStartedAtMs = Date.now();
+    const requestSequence = ++subscribeRequestSequence;
+    socket.emit(
+      "room.subscribe",
+      buildRoomSubscribePayload({
+        roomId: input.roomId,
+        sessionId: activeSessionId
+      }),
+      (ack: RoomSubscribeAckPayload) => {
+        if (requestSequence !== subscribeRequestSequence) {
+          return;
+        }
+        const subscribeCompletedAtMs = Date.now();
+        calibrateRoomPlaybackClock({
+          serverNow: ack.serverNow,
+          requestStartedAtMs: subscribeStartedAtMs,
+          responseReceivedAtMs: subscribeCompletedAtMs
+        });
+        if (subscribeAckTimeoutId !== null) {
+          window.clearTimeout(subscribeAckTimeoutId);
+          subscribeAckTimeoutId = null;
+        }
+
+        if (!ack.ok) {
+          scheduleSubscribeRetry(attempt + 1);
+          return;
+        }
+
+        const bootstrapApplied = applyRoomSubscribeBootstrap({
+          ack,
+          activeRouteRoomIdRef: input.activeRouteRoomIdRef,
+          currentRoomRef: input.currentRoomRef,
+          dispatchRoomStateEvent: input.dispatchRoomStateEvent
+        });
+        if (bootstrapApplied) {
+          input.startPresenceHeartbeatRef.current();
+          startClockCalibrationInterval();
+        }
+      }
+    );
+  };
+
+  input.resubscribeRoomRef.current = () => {
+    clearSubscribeTimers();
+    if (!socket.connected) {
+      socket.connect();
+      return;
+    }
+    subscribeToRoom();
+    void input.requestRoomSnapshotResyncRef.current("subscribe-ack", input.roomId);
+  };
+
+  socket.on("connect", () => {
+    subscribeToRoom();
+    void input.requestRoomSnapshotResyncRef.current("socket-connect", input.roomId);
+  });
+
+  socket.on("room.snapshot", (snapshot: RoomSnapshot) => {
+    if (snapshot.room.id !== input.roomId || input.activeRouteRoomIdRef.current !== input.roomId) {
+      return;
+    }
+
+    const currentSnapshot = input.currentRoomRef.current;
+    input.dispatchRoomStateEvent({
+      type: "server-snapshot",
+      snapshot
+    });
+    if (!realtimeEventGate.acceptRoomRevision(snapshot.room.roomRevision, currentSnapshot)) {
+      return;
+    }
+    realtimeEventGate.acceptPlayback(snapshot.room.playback, currentSnapshot);
+    realtimeEventGate.acceptPresenceRevision(
+      snapshot.room.presenceRevision,
+      currentSnapshot,
+      true,
+      snapshot.room.roomRevision
+    );
+    input.lastRealtimeRoomEventAtRef.current = Date.now();
+  });
+
+  socket.on("room.playback.patch", ({ playback, roomRevision }) => {
+    if (input.activeRouteRoomIdRef.current !== input.roomId) {
+      return;
+    }
+    const currentSnapshot = input.currentRoomRef.current;
+    input.dispatchRoomStateEvent({
+      type: "server-playback-patch",
+      roomId: input.roomId,
+      playback,
+      roomRevision
+    });
+    if (!currentSnapshot) {
+      void input.requestRoomSnapshotResyncRef.current("realtime-room-event", input.roomId);
+      return;
+    }
+    const playbackAcceptance = realtimeEventGate.acceptPlayback(playback, currentSnapshot);
+    if (!playbackAcceptance.accepted) {
+      return;
+    }
+    if (shouldResyncSnapshotForPlaybackPatch({ currentSnapshot, playback })) {
+      void input.requestRoomSnapshotResyncRef.current("realtime-room-event", input.roomId);
+    }
+  });
+
   socket.on("room.queue.patch", ({ queue, playback, roomRevision }) => {
     if (input.activeRouteRoomIdRef.current !== input.roomId) {
       return;
@@ -558,10 +404,7 @@ function notifyMemberPresenceChanges(input: {
       void input.requestRoomSnapshotResyncRef.current("realtime-room-event", input.roomId);
       return;
     }
-    const topologyAccepted = realtimeEventGate.acceptRoomRevision(
-      roomRevision,
-      currentSnapshot
-    );
+    const topologyAccepted = realtimeEventGate.acceptRoomRevision(roomRevision, currentSnapshot);
     const playbackAcceptance = realtimeEventGate.acceptPlayback(playback, currentSnapshot);
     if (!topologyAccepted && !playbackAcceptance.accepted) {
       return;
@@ -605,9 +448,6 @@ function notifyMemberPresenceChanges(input: {
     });
     realtimeEventGate.acceptRoomRevision(roomRevision, currentSnapshot);
     input.lastRealtimeRoomEventAtRef.current = Date.now();
-    if (presenceAccepted) {
-      input.resyncRealtimePeers(members);
-    }
   });
 
   socket.on("room.library.patch", ({ tracks, queue, playback, roomRevision }) => {
@@ -626,15 +466,6 @@ function notifyMemberPresenceChanges(input: {
       currentSnapshot,
       currentUserId: input.activeSessionRef.current?.userId
     });
-    if (currentSnapshot?.room.id === input.roomId) {
-      const nextTrackIds = new Set(tracks.map((track) => track.id));
-      const removedTrackIds = currentSnapshot.tracks
-        .map((track) => track.id)
-        .filter((trackId) => !nextTrackIds.has(trackId));
-      if (removedTrackIds.length > 0) {
-        void input.deleteRoomTrackArtifactsRef.current(removedTrackIds, input.roomId);
-      }
-    }
     input.dispatchRoomStateEvent({
       type: "server-library-patch",
       roomId: input.roomId,
@@ -647,38 +478,12 @@ function notifyMemberPresenceChanges(input: {
       void input.requestRoomSnapshotResyncRef.current("realtime-room-event", input.roomId);
       return;
     }
-    const topologyAccepted = realtimeEventGate.acceptRoomRevision(
-      roomRevision,
-      currentSnapshot
-    );
+    const topologyAccepted = realtimeEventGate.acceptRoomRevision(roomRevision, currentSnapshot);
     const playbackAcceptance = realtimeEventGate.acceptPlayback(playback, currentSnapshot);
     if (!topologyAccepted && !playbackAcceptance.accepted) {
       return;
     }
     input.lastRealtimeRoomEventAtRef.current = Date.now();
-  });
-
-  socket.on("room.track.asset.ready", (payload) => {
-    if (
-      payload.roomId !== input.roomId ||
-      input.activeRouteRoomIdRef.current !== input.roomId
-    ) {
-      return;
-    }
-    setTrackAssetPreparationState(payload.trackId, "ready");
-    setTrackUnavailableReason(payload.trackId, null);
-  });
-
-  socket.on("room.track.asset.unavailable", (payload) => {
-    if (
-      payload.roomId !== input.roomId ||
-      input.activeRouteRoomIdRef.current !== input.roomId
-    ) {
-      return;
-    }
-    const state = payload.reason === "source-missing" ? "source-missing" : "failed";
-    setTrackAssetPreparationState(payload.trackId, state);
-    setTrackUnavailableReason(payload.trackId, payload.reason);
   });
 
   socket.on("room.chat", (message: RoomChatMessage) => {
@@ -691,86 +496,6 @@ function notifyMemberPresenceChanges(input: {
       content: message.content,
       currentUserId: input.activeSessionRef.current?.userId,
       roomTitle: input.currentRoomRef.current?.room.name ?? null
-    });
-  });
-
-  socket.on("room.track.deleted", (payload: RoomTrackDeletedPayload) => {
-    if (payload.roomId !== input.roomId || input.activeRouteRoomIdRef.current !== input.roomId) {
-      return;
-    }
-    void input.deleteRoomTrackArtifactsRef.current([payload.trackId], input.roomId);
-    input.dispatchRoomStateEvent({
-      type: "server-track-deleted",
-      roomId: input.roomId,
-      trackId: payload.trackId,
-      roomRevision: payload.roomRevision
-    });
-    input.lastRealtimeRoomEventAtRef.current = Date.now();
-  });
-
-  socket.on("peer.signal", (payload) => {
-    if (payload.roomId !== input.roomId || input.activeRouteRoomIdRef.current !== input.roomId) {
-      return;
-    }
-    if (!shouldAcceptIncomingPeerSignal({ payload })) {
-      return;
-    }
-    if (
-      !input.shouldAcceptIncomingPeerSignalRecoveryGeneration({
-        payloadRecoveryGeneration: payload.recoveryGeneration,
-        currentRecoveryGeneration: input.recoveryGenerationRef.current
-      })
-    ) {
-      input.recordPeerDiagnosticRef.current({
-        peerId: payload.fromPeerId,
-        channelKind: payload.linkKind ?? "data",
-        direction: "received",
-        event: "stale-signal-dropped",
-        summary: `丢弃旧恢复代次信令 ${payload.recoveryGeneration}`,
-        level: "warning",
-        recordEvent: false
-      });
-      return;
-    }
-    if (
-      payload.type === "offer" &&
-      !input.currentRoomRef.current?.room.members.some(
-        (member) => member.peerId === payload.fromPeerId
-      )
-    ) {
-      // The joining member may already have the authoritative subscribe
-      // bootstrap while this browser missed its presence patch. Repair the
-      // member list immediately; the mesh grants this offer only a short
-      // provisional admission until the snapshot confirms it.
-      void input.requestRoomSnapshotResyncRef.current(
-        "realtime-room-event",
-        input.roomId
-      );
-    }
-
-    input.recordPeerDiagnosticRef.current({
-      peerId: payload.fromPeerId,
-      channelKind: payload.linkKind ?? "data",
-      direction: "received",
-      event: payload.type,
-      summary: `收到 ${payload.fromPeerId} 的 ${payload.linkKind ?? "data"} ${payload.type}`,
-      update: (snapshot: PeerDiagnosticsSnapshot) => ({
-        ...snapshot,
-        signalStats: {
-          ...snapshot.signalStats,
-          receivedOffers: snapshot.signalStats.receivedOffers + (payload.type === "offer" ? 1 : 0),
-          receivedAnswers:
-            snapshot.signalStats.receivedAnswers + (payload.type === "answer" ? 1 : 0),
-          receivedCandidates:
-            snapshot.signalStats.receivedCandidates + (payload.type === "candidate" ? 1 : 0)
-        }
-      })
-    });
-    if (!input.mesh) {
-      return;
-    }
-    void input.mesh.handleSignal(payload).catch((error: unknown) => {
-      input.handleSignalFailure(payload, error);
     });
   });
 
@@ -787,19 +512,18 @@ function notifyMemberPresenceChanges(input: {
   });
 
   socket.on("session.revoked", () => {
-    // Server-side account invalidation must stop reconnect loops before the
-    // regular auth hook clears localStorage and redirects the user.
     input.activeSessionRef.current = null;
     window.localStorage.removeItem("soqaro-session");
-    window.dispatchEvent(new CustomEvent("soqaro-auth-expired", { detail: { reason: "session-revoked" } }));
+    window.dispatchEvent(
+      new CustomEvent("soqaro-auth-expired", { detail: { reason: "session-revoked" } })
+    );
     input.exitCurrentRoomRef.current("登录已被管理员撤销，请重新登录。");
   });
 
-  socket.on("room.deleted", ({ roomId, trackIds }) => {
+  socket.on("room.deleted", ({ roomId }) => {
     if (roomId !== input.roomId) {
       return;
     }
-    void input.deleteRoomTrackArtifactsRef.current(trackIds, roomId, true);
     input.exitCurrentRoomRef.current("这个房间已被删除。");
   });
 
@@ -833,8 +557,6 @@ function notifyMemberPresenceChanges(input: {
     input.resubscribeRoomRef.current = null;
     socket.emit("room.unsubscribe", { roomId: input.roomId });
     socket.removeAllListeners();
-    input.mesh.destroy();
-    input.meshRef.current = null;
     input.socketRef.current = null;
     socket.disconnect();
   };

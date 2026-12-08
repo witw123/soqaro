@@ -97,7 +97,7 @@ describe("BottomPlayer source", () => {
     expect(layoutSource).toContain("canSeek={canSeekPlayback}");
   });
 
-  it("keeps transport controls available while cache playback is waiting", () => {
+  it("keeps transport controls available without barrier gating", () => {
     const playerSource = readFileSync(new URL("./BottomPlayer.tsx", import.meta.url), "utf8");
     const controllerSource = readFileSync(
       new URL("./BottomPlayerController.tsx", import.meta.url),
@@ -107,7 +107,6 @@ describe("BottomPlayer source", () => {
     expect(playerSource).toContain('const isPlaying = playback?.status === "playing";');
     expect(playerSource).toContain("const playerControlsEnabled = canControlPlayback;");
     expect(playerSource).not.toContain("canControlPlayback && !isPlaybackBarrierBlocked");
-    expect(controllerSource).toContain("playbackBarrier?.holdPositionMs");
     expect(controllerSource).not.toContain("isPlaybackBarrierBlocked ? 0 : progressMs");
   });
 
@@ -186,18 +185,14 @@ describe("BottomPlayer source", () => {
     expect(playerSource).toContain("pipWindow={miniPlayerWindow}");
   });
 
-  it("hydrates the persistent player from local playlist metadata", () => {
+  it("streams personal playback directly from upstream URLs with credentials", () => {
     const localPlayerSource = readFileSync(
       new URL("../../features/playback/local-player-context.tsx", import.meta.url),
       "utf8"
     );
 
-    expect(localPlayerSource).toContain("listMergedLocalPlaylistTracks");
-    expect(localPlayerSource).toContain("const refreshLibraryRecords = useCallback");
-    expect(localPlayerSource).toContain("mergeLocalTrackRecord");
-    expect(localPlayerSource).toContain(
-      "canControlPlayback: active && Boolean(currentRecord || queueRecords.length > 0 || libraryRecords.length > 0)"
-    );
+    expect(localPlayerSource).toContain('crossOrigin="use-credentials"');
+    expect(localPlayerSource).toContain("resolveLocalRecordStreamUrl");
   });
 
   it("cascades roomId down to player layouts and queue drawers for asset recovery actions", () => {

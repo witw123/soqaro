@@ -47,6 +47,7 @@ export type PersistedRoomRecord = {
   passwordHash?: string | null;
   visibility: string;
   roomType?: string;
+  homeOrder?: number | null;
   presenceRevision?: number;
   roomRevision?: number;
   playback: unknown;
@@ -107,6 +108,12 @@ export function deserializeRoomRecord(persisted: PersistedRoomRecord): RoomRecor
       hasPassword: Boolean(persisted.passwordHash),
       visibility: persisted.visibility as Room["visibility"],
       roomType: readPersistedRoomType(persisted.roomType, persisted.id),
+      homeOrder:
+        typeof persisted.homeOrder === "number" &&
+        Number.isInteger(persisted.homeOrder) &&
+        persisted.homeOrder >= 0
+          ? persisted.homeOrder
+          : null,
       radioAutopilot,
       requests,
       ...(parsedNewMemberPermissions.success

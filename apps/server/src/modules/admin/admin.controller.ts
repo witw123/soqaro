@@ -83,6 +83,12 @@ export class AdminController {
   }
 
   @UseGuards(AdminGuard)
+  @Patch("rooms/home-order")
+  updateRoomHomeOrder(@Body() body: unknown, @Req() request: AdminRequest) {
+    return this.admin.updateRoomHomeOrder(request.admin!, body, request);
+  }
+
+  @UseGuards(AdminGuard)
   @Get("rooms/:roomId")
   room(@Param("roomId") roomId: string) {
     return this.admin.roomDetail(roomId);

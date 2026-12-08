@@ -100,6 +100,7 @@ export const roomSchema = z.object({
   hasPassword: z.boolean().optional(),
   visibility: z.enum(["private", "public"]),
   roomType: roomTypeSchema,
+  homeOrder: z.number().int().nonnegative().nullable().optional(),
   radioAutopilot: radioAutopilotSchema,
   requests: z.array(roomRequestSchema).optional(),
   // Optional so snapshots persisted before room-level defaults remain valid.
@@ -132,6 +133,7 @@ export const roomDirectoryItemSchema = z.object({
     hasPassword: z.boolean(),
     visibility: z.enum(["private", "public"]),
     roomType: roomTypeSchema,
+    homeOrder: z.number().int().nonnegative().nullable().optional(),
     directoryHostNickname: z.string().max(80),
     directoryMemberCount: z.number().int().nonnegative(),
     directoryOnlineMemberCount: z.number().int().nonnegative(),

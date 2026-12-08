@@ -224,48 +224,70 @@ export function packRoomsIntoContentMosaic(
         isMobileBottom: false
       });
     } else {
-      // Match items to row slot spans by textScore rank:
-      // Longest title+description gets the widest lgSpan in this row;
-      // shortest title+description gets the narrowest lgSpan in this row.
-      // If the row contains the active awayRoom at index 0, keep it at slot 0.
-      const slotIndices = Array.from({ length: rowLength }, (_, idx) => idx);
-      const placed: Array<(typeof rowItems)[number] | null> = new Array(rowLength).fill(null);
-      const remainingItems = [...rowItems];
+      // If any room in this row has an explicit admin-assigned homeOrder,
+      // preserve the exact left-to-right order instead of swapping by text length.
+      const hasExplicitHomeOrder = rowItems.some(
+        (entry) => typeof entry.item.room.homeOrder === "number"
+      );
 
-      if (remainingItems[0]?.isAway) {
-        placed[0] = remainingItems.shift()!;
-      }
+      if (hasExplicitHomeOrder) {
+        for (let slotIdx = 0; slotIdx < rowLength; slotIdx += 1) {
+          const entry = rowItems[slotIdx]!;
+          result.push({
+            item: entry.item,
+            span: rowSpans[slotIdx]!,
+            textScore: entry.textScore,
+            isLgRowEnd: false,
+            isLgRowBottom: false,
+            isMdRowEnd: false,
+            isMdRowBottom: false,
+            isMobileBottom: false
+          });
+        }
+      } else {
+        // Match items to row slot spans by textScore rank:
+        // Longest title+description gets the widest lgSpan in this row;
+        // shortest title+description gets the narrowest lgSpan in this row.
+        // If the row contains the active awayRoom at index 0, keep it at slot 0.
+        const slotIndices = Array.from({ length: rowLength }, (_, idx) => idx);
+        const placed: Array<(typeof rowItems)[number] | null> = new Array(rowLength).fill(null);
+        const remainingItems = [...rowItems];
 
-      const availableSlots = slotIndices
-        .filter((slotIdx) => placed[slotIdx] === null)
-        .sort((a, b) => rowSpans[b]!.lgSpan - rowSpans[a]!.lgSpan);
+        if (remainingItems[0]?.isAway) {
+          placed[0] = remainingItems.shift()!;
+        }
 
-      const sortedByTextLength = remainingItems
-        .map((entry, rowOrder) => ({
-          entry,
-          rowOrder,
-          band: Math.floor(entry.textScore / 10)
-        }))
-        .sort((a, b) => b.band - a.band || a.rowOrder - b.rowOrder)
-        .map((wrapped) => wrapped.entry);
+        const availableSlots = slotIndices
+          .filter((slotIdx) => placed[slotIdx] === null)
+          .sort((a, b) => rowSpans[b]!.lgSpan - rowSpans[a]!.lgSpan);
 
-      for (let i = 0; i < availableSlots.length; i += 1) {
-        const targetSlot = availableSlots[i]!;
-        placed[targetSlot] = sortedByTextLength[i]!;
-      }
+        const sortedByTextLength = remainingItems
+          .map((entry, rowOrder) => ({
+            entry,
+            rowOrder,
+            band: Math.floor(entry.textScore / 10)
+          }))
+          .sort((a, b) => b.band - a.band || a.rowOrder - b.rowOrder)
+          .map((wrapped) => wrapped.entry);
 
-      for (let slotIdx = 0; slotIdx < rowLength; slotIdx += 1) {
-        const entry = placed[slotIdx]!;
-        result.push({
-          item: entry.item,
-          span: rowSpans[slotIdx]!,
-          textScore: entry.textScore,
-          isLgRowEnd: false,
-          isLgRowBottom: false,
-          isMdRowEnd: false,
-          isMdRowBottom: false,
-          isMobileBottom: false
-        });
+        for (let i = 0; i < availableSlots.length; i += 1) {
+          const targetSlot = availableSlots[i]!;
+          placed[targetSlot] = sortedByTextLength[i]!;
+        }
+
+        for (let slotIdx = 0; slotIdx < rowLength; slotIdx += 1) {
+          const entry = placed[slotIdx]!;
+          result.push({
+            item: entry.item,
+            span: rowSpans[slotIdx]!,
+            textScore: entry.textScore,
+            isLgRowEnd: false,
+            isLgRowBottom: false,
+            isMdRowEnd: false,
+            isMdRowBottom: false,
+            isMobileBottom: false
+          });
+        }
       }
     }
 
@@ -335,6 +357,16 @@ export function sortCuratedRooms(
     const rightIsAway = Boolean(awayRoomId && right.room.id === awayRoomId);
     if (leftIsAway !== rightIsAway) return leftIsAway ? -1 : 1;
 
+    const leftOrder =
+      typeof left.room.homeOrder === "number" ? left.room.homeOrder : null;
+    const rightOrder =
+      typeof right.room.homeOrder === "number" ? right.room.homeOrder : null;
+    if (leftOrder !== null && rightOrder !== null) {
+      if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+    } else if (leftOrder !== null || rightOrder !== null) {
+      return leftOrder !== null ? -1 : 1;
+    }
+
     const onlineDiff =
       right.room.directoryOnlineMemberCount - left.room.directoryOnlineMemberCount;
     if (onlineDiff !== 0) return onlineDiff;
@@ -396,6 +428,7 @@ export function areRoomDirectoryItemsEqual(
     a.hasPassword === b.hasPassword &&
     a.visibility === b.visibility &&
     a.roomType === b.roomType &&
+    (a.homeOrder ?? null) === (b.homeOrder ?? null) &&
     a.directoryHostNickname === b.directoryHostNickname &&
     a.directoryMemberCount === b.directoryMemberCount &&
     a.directoryOnlineMemberCount === b.directoryOnlineMemberCount &&

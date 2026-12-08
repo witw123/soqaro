@@ -86,6 +86,11 @@ export const adminApi = {
   session: () => request<AdminSession>("/v1/admin/session"),
   overview: () => request<AdminOverview>("/v1/admin/overview"),
   rooms: (query = "") => request<{ data: AdminRoomSummary[]; nextCursor: string | null; generatedAt: string }>(`/v1/admin/rooms${query ? `?q=${encodeURIComponent(query)}` : ""}`),
+  updateRoomHomeOrder: (orderedRoomIds: string[]) =>
+    request<{ ok: true; orderedRoomIds: string[] }>("/v1/admin/rooms/home-order", {
+      method: "PATCH",
+      body: JSON.stringify({ orderedRoomIds })
+    }),
   room: (roomId: string) => request<AdminRoomDetail>(`/v1/admin/rooms/${encodeURIComponent(roomId)}`),
   terminateRoom: (roomId: string, expectedJoinCode: string, reason: string) => request<{ ok: boolean; alreadyTerminated: boolean }>(`/v1/admin/rooms/${encodeURIComponent(roomId)}/terminate`, { method: "POST", body: JSON.stringify({ expectedJoinCode, reason }) }),
   controlPlayback: (roomId: string, action: "pause" | "play" | "next" | "clear-queue", reason?: string) =>

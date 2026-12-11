@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  applyAudioSource,
   extractApiErrorMessage,
-  resolveTrackAudioStreamUrl
+  hasPlayableTrackSource,
+  resolveTrackDirectPlaybackSource,
+  soqaroApi
 } from "./soqaro-api";
 
 describe("soqaro-api helpers", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("extracts a string message from a json error payload", () => {
     expect(
       extractApiErrorMessage('{"statusCode":500,"message":"Internal server error"}')
@@ -25,33 +32,104 @@ describe("soqaro-api helpers", () => {
     );
   });
 
-  it("resolves direct streaming proxy URLs for all upstream providers", () => {
+  it("checks whether a track has a playable upstream source reference", () => {
     expect(
-      resolveTrackAudioStreamUrl(
-        { sourceType: "netease", sourceRef: { provider: "netease", trackId: "186016" } },
-        "exhigh"
-      )
-    ).toContain("/v1/providers/netease/tracks/186016/audio?quality=exhigh");
-
-    expect(
-      resolveTrackAudioStreamUrl(
-        { sourceType: "qqmusic", sourceRef: { provider: "qqmusic", trackId: "0039MnYb0qxYhV" } },
-        "lossless"
-      )
-    ).toContain("/v1/providers/qqmusic/tracks/0039MnYb0qxYhV/audio?quality=lossless");
-
-    expect(
-      resolveTrackAudioStreamUrl({
-        sourceType: "bilibili",
-        sourceRef: { provider: "bilibili", trackId: "BV1xx411c7mD:12345" }
+      hasPlayableTrackSource({
+        sourceType: "netease",
+        sourceRef: { provider: "netease", trackId: "186016" }
       })
-    ).toContain("/v1/providers/bilibili/tracks/BV1xx411c7mD%3A12345/audio");
-
+    ).toBe(true);
     expect(
-      resolveTrackAudioStreamUrl({
+      hasPlayableTrackSource({
         sourceType: "alist",
         sourceRef: { provider: "alist", trackId: "https://alist.example.com/music/song.flac" }
       })
-    ).toContain("/v1/storage/alist/stream?url=https%3A%2F%2Falist.example.com%2Fmusic%2Fsong.flac");
+    ).toBe(true);
+    expect(
+      hasPlayableTrackSource({
+        sourceType: "alist",
+        sourceRef: { provider: "alist", trackId: "invalid-relative-path" }
+      })
+    ).toBe(false);
+    expect(hasPlayableTrackSource(null)).toBe(false);
+  });
+
+  it("resolves direct upstream CDN URLs for NetEase, QQ Music, and Alist, and keeps proxy for Bilibili", async () => {
+    const neteaseSpy = vi.spyOn(soqaroApi, "resolveNeteaseAudio").mockResolvedValue({
+      provider: "netease",
+      providerTrackId: "186016",
+      url: "https://m701.music.126.net/direct/186016.mp3",
+      mimeType: "audio/mpeg",
+      fileType: "mp3"
+    });
+    const qqSpy = vi.spyOn(soqaroApi, "resolveQqMusicAudio").mockResolvedValue({
+      provider: "qqmusic",
+      providerTrackId: "0039MnYb0qxYhV",
+      url: "https://isure.stream.qqmusic.qq.com/direct/song.flac",
+      mimeType: "audio/flac",
+      fileType: "flac"
+    });
+
+    const neteaseSource = await resolveTrackDirectPlaybackSource(
+      { sourceType: "netease", sourceRef: { provider: "netease", trackId: "186016" } },
+      "exhigh"
+    );
+    expect(neteaseSpy).toHaveBeenCalledWith("186016", "exhigh", undefined);
+    expect(neteaseSource).toEqual({
+      url: "https://m701.music.126.net/direct/186016.mp3",
+      useCredentials: false,
+      mimeType: "audio/mpeg"
+    });
+
+    const qqSource = await resolveTrackDirectPlaybackSource(
+      { sourceType: "qqmusic", sourceRef: { provider: "qqmusic", trackId: "0039MnYb0qxYhV" } },
+      "lossless"
+    );
+    expect(qqSpy).toHaveBeenCalledWith("0039MnYb0qxYhV", "lossless", undefined);
+    expect(qqSource).toEqual({
+      url: "https://isure.stream.qqmusic.qq.com/direct/song.flac",
+      useCredentials: false,
+      mimeType: "audio/flac"
+    });
+
+    const alistSource = await resolveTrackDirectPlaybackSource({
+      sourceType: "alist",
+      sourceRef: { provider: "alist", trackId: "https://alist.example.com/music/song.flac" }
+    });
+    expect(alistSource).toEqual({
+      url: "https://alist.example.com/music/song.flac",
+      useCredentials: false
+    });
+
+    const bilibiliSource = await resolveTrackDirectPlaybackSource({
+      sourceType: "bilibili",
+      sourceRef: { provider: "bilibili", trackId: "BV1xx411c7mD:12345" }
+    });
+    expect(bilibiliSource?.useCredentials).toBe(true);
+    expect(bilibiliSource?.url).toContain("/v1/providers/bilibili/tracks/BV1xx411c7mD%3A12345/audio");
+  });
+
+  it("configures or clears crossOrigin on the audio element based on useCredentials", () => {
+    const removeAttribute = vi.fn();
+    const audio = {
+      crossOrigin: "use-credentials" as string | null,
+      src: "",
+      removeAttribute
+    } as unknown as HTMLAudioElement;
+
+    applyAudioSource(audio, {
+      url: "https://m701.music.126.net/direct/186016.mp3",
+      useCredentials: false
+    });
+    expect(removeAttribute).toHaveBeenCalledWith("crossorigin");
+    expect(audio.crossOrigin).toBeNull();
+    expect(audio.src).toBe("https://m701.music.126.net/direct/186016.mp3");
+
+    applyAudioSource(audio, {
+      url: "http://localhost:3001/v1/providers/bilibili/tracks/BV1xx411c7mD/audio",
+      useCredentials: true
+    });
+    expect(audio.crossOrigin).toBe("use-credentials");
+    expect(audio.src).toBe("http://localhost:3001/v1/providers/bilibili/tracks/BV1xx411c7mD/audio");
   });
 });

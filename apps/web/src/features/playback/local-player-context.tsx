@@ -25,15 +25,17 @@ import {
   getAppSettings,
   updateAppSettings
 } from "@/features/settings/settings-store";
+import { applyAudioSource, type ResolvedTrackAudioSource } from "@/lib/network/soqaro-api";
 import { fetchProviderLyricsCached } from "./lyrics";
 import {
   buildLocalPlaybackSnapshot,
   buildLocalQueueItemId,
+  isLocalRecordPlayable,
   localQueueOwnerId,
   popPreviousPlayedTrackIndex,
   pushPlayedTrackHistory,
   resolveBatchPlaySelection,
-  resolveLocalRecordStreamUrl,
+  resolveLocalRecordPlaybackSource,
   toTrackMeta
 } from "./local-player-track-utils";
 
@@ -100,6 +102,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   const shuffleBagRef = useRef<string[]>([]);
   const playedHistoryRef = useRef<string[]>([]);
   const playRequestRef = useRef(0);
+  const resolveAbortRef = useRef<AbortController | null>(null);
   const progressRef = useRef(0);
   const revisionRef = useRef(0);
   const mediaEpochRef = useRef(0);
@@ -170,13 +173,13 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     const audio = audioRef.current;
     return () => {
       playRequestRef.current += 1;
+      resolveAbortRef.current?.abort();
       audio?.pause();
     };
   }, []);
 
   const isTrackPlayable = useCallback((track: LocalPlaylistTrackRecord) => {
-    const quality = getAppSettings().playback.preferredAudioQuality;
-    return Boolean(resolveLocalRecordStreamUrl(track, quality));
+    return isLocalRecordPlayable(track);
   }, []);
 
   const createPlaybackSnapshot = useCallback(
@@ -233,6 +236,10 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       if (nextRecords.length === 0) return;
 
       const requestId = ++playRequestRef.current;
+      resolveAbortRef.current?.abort();
+      const resolveController = new AbortController();
+      resolveAbortRef.current = resolveController;
+
       const quality = getAppSettings().playback.preferredAudioQuality;
       const normalizedStartIndex = Math.min(Math.max(0, startIndex), nextRecords.length - 1);
       const shouldSkipUnplayable = sequenceKind !== "direct" && playbackMode !== "single";
@@ -242,27 +249,43 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
 
       let selectedIndex = normalizedStartIndex;
       let record: LocalPlaylistTrackRecord | undefined;
-      let mediaSourceUrl: string | null = null;
+      let mediaSource: ResolvedTrackAudioSource | null = null;
+      let lastResolveError: unknown = null;
 
       for (let offset = 0; offset < candidateCount; offset += 1) {
+        if (requestId !== playRequestRef.current || !activeRef.current) return;
         const candidateIndex =
           playbackMode === "shuffle" || shouldWrapSequence
             ? (normalizedStartIndex + offset) % nextRecords.length
             : normalizedStartIndex + offset;
         if (candidateIndex >= nextRecords.length) break;
         const candidate = nextRecords[candidateIndex];
-        const streamUrl = resolveLocalRecordStreamUrl(candidate, quality);
-        if (streamUrl) {
-          selectedIndex = candidateIndex;
-          record = candidate;
-          mediaSourceUrl = streamUrl;
-          break;
+        try {
+          const resolvedSource = await resolveLocalRecordPlaybackSource(
+            candidate,
+            quality,
+            resolveController.signal
+          );
+          if (resolvedSource) {
+            selectedIndex = candidateIndex;
+            record = candidate;
+            mediaSource = resolvedSource;
+            break;
+          }
+        } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") {
+            return;
+          }
+          lastResolveError = error;
         }
       }
 
       if (requestId !== playRequestRef.current || !activeRef.current) return;
-      if (!record || !mediaSourceUrl) {
+      if (!record || !mediaSource) {
         if (options?.throwOnError) {
+          if (lastResolveError instanceof Error) {
+            throw lastResolveError;
+          }
           throw new Error("未找到可播放的音频流。");
         }
         return;
@@ -306,7 +329,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
 
       audio.pause();
       audio.volume = Math.max(0, Math.min(1, volume));
-      audio.src = mediaSourceUrl;
+      applyAudioSource(audio, mediaSource);
       audio.load();
 
       // Fetch lyrics lazily in the background when missing.
@@ -538,6 +561,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
 
   const clearCurrentPlayback = useCallback(() => {
     playRequestRef.current += 1;
+    resolveAbortRef.current?.abort();
     nextQueueItemIdRef.current = null;
     const audio = audioRef.current;
     audio?.pause();
@@ -1013,7 +1037,6 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
           data-testid="personal-audio"
           loop={playbackMode === "single" && !playback?.nextQueueItemId}
           playsInline
-          crossOrigin="use-credentials"
           onLoadedMetadata={() => {
             syncDurationFromAudio();
             syncProgressFromAudio();

@@ -427,8 +427,6 @@ export const soqaroApi = {
     quality: ProviderAudioQuality = "exhigh",
     signal?: AbortSignal
   ) => resolveQualityProviderAudio("netease", trackId, quality, signal),
-  getNeteaseAudioStreamUrl: (trackId: string, quality: ProviderAudioQuality = "exhigh") =>
-    `${apiBaseUrl}${providerTrackPath("netease", trackId)}/audio?quality=${encodeURIComponent(quality)}`,
   getQqMusicAccount: () => request<QqMusicAccountStatus>("/v1/providers/qqmusic/account"),
   startQqMusicQrLogin: () =>
     request<QqMusicQrStartResponse>("/v1/providers/qqmusic/account/qr/start", {
@@ -496,8 +494,6 @@ export const soqaroApi = {
     quality: ProviderAudioQuality = "exhigh",
     signal?: AbortSignal
   ) => resolveQualityProviderAudio("qqmusic", trackId, quality, signal),
-  getQqMusicAudioStreamUrl: (trackId: string, quality: ProviderAudioQuality = "exhigh") =>
-    `${apiBaseUrl}${providerTrackPath("qqmusic", trackId)}/audio?quality=${encodeURIComponent(quality)}`,
   downloadQqMusicArtwork: (artworkUrl: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ url: artworkUrl });
     return requestBlob(`/v1/providers/qqmusic/artwork?${params.toString()}`, { signal });
@@ -681,29 +677,92 @@ export const soqaroApi = {
     request<{ data: SystemAnnouncement[] }>("/v1/announcements/active", { signal })
 };
 
-export function resolveTrackAudioStreamUrl(
-  track: Pick<TrackMeta, "sourceType" | "sourceRef"> | null | undefined,
-  quality: ProviderAudioQuality = "exhigh"
-): string | null {
-  if (!track?.sourceRef?.trackId) {
-    return null;
+export type ResolvedTrackAudioSource = {
+  url: string;
+  /** True only when loading from a Soqaro API proxy route that requires session credentials. */
+  useCredentials: boolean;
+  mimeType?: string | null;
+};
+
+export function applyAudioSource(
+  audio: HTMLAudioElement,
+  source: ResolvedTrackAudioSource
+) {
+  if (source.useCredentials) {
+    audio.crossOrigin = "use-credentials";
+  } else {
+    audio.removeAttribute("crossorigin");
+    audio.crossOrigin = null;
+  }
+  audio.src = source.url;
+}
+
+export function hasPlayableTrackSource(
+  track: Pick<TrackMeta, "sourceType" | "sourceRef"> | null | undefined
+): boolean {
+  const refId = track?.sourceRef?.trackId?.trim();
+  if (!track || !refId) {
+    return false;
   }
 
   switch (track.sourceType) {
     case "netease":
-      return soqaroApi.getNeteaseAudioStreamUrl(track.sourceRef.trackId, quality);
     case "qqmusic":
-      return soqaroApi.getQqMusicAudioStreamUrl(track.sourceRef.trackId, quality);
     case "bilibili":
-      return soqaroApi.getBilibiliAudioStreamUrl(track.sourceRef.trackId);
+      return true;
+    case "alist":
+      return /^https?:\/\//i.test(refId) || refId.startsWith("/v1/storage/alist/stream");
+    default:
+      return false;
+  }
+}
+
+export async function resolveTrackDirectPlaybackSource(
+  track: Pick<TrackMeta, "sourceType" | "sourceRef"> | null | undefined,
+  quality: ProviderAudioQuality = "exhigh",
+  signal?: AbortSignal
+): Promise<ResolvedTrackAudioSource | null> {
+  const refId = track?.sourceRef?.trackId?.trim();
+  if (!track || !refId) {
+    return null;
+  }
+
+  switch (track.sourceType) {
+    case "netease": {
+      const resolved = await soqaroApi.resolveNeteaseAudio(refId, quality, signal);
+      return {
+        url: resolved.url,
+        useCredentials: false,
+        mimeType: resolved.mimeType
+      };
+    }
+    case "qqmusic": {
+      const resolved = await soqaroApi.resolveQqMusicAudio(refId, quality, signal);
+      return {
+        url: resolved.url,
+        useCredentials: false,
+        mimeType: resolved.mimeType
+      };
+    }
+    case "bilibili":
+      // Browser <audio> cannot attach Bilibili's required Referer header directly.
+      return {
+        url: soqaroApi.getBilibiliAudioStreamUrl(refId),
+        useCredentials: true,
+        mimeType: "audio/mp4"
+      };
     case "alist": {
-      const refId = track.sourceRef.trackId.trim();
-      if (!refId) return null;
-      if (refId.startsWith("/v1/storage/alist/stream")) {
-        return `${apiBaseUrl}${refId}`;
-      }
       if (/^https?:\/\//i.test(refId)) {
-        return soqaroApi.getAlistStreamUrl(refId);
+        return {
+          url: refId,
+          useCredentials: false
+        };
+      }
+      if (refId.startsWith("/v1/storage/alist/stream")) {
+        return {
+          url: `${apiBaseUrl}${refId}`,
+          useCredentials: true
+        };
       }
       return null;
     }

@@ -7,9 +7,12 @@ import {
 } from "@soqaro/shared";
 import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
 import {
-  resolveTrackAudioStreamUrl,
-  type ProviderAudioQuality
+  hasPlayableTrackSource,
+  resolveTrackDirectPlaybackSource,
+  type ProviderAudioQuality,
+  type ResolvedTrackAudioSource
 } from "@/lib/network/soqaro-api";
+import { apiBaseUrl } from "@/lib/network/api-client";
 
 export const localQueueOwnerId = "personal-queue";
 
@@ -43,14 +46,39 @@ export function toTrackMeta(track: LocalPlaylistTrackRecord): TrackMeta {
   };
 }
 
-export function resolveLocalRecordStreamUrl(
-  track: LocalPlaylistTrackRecord,
-  quality: ProviderAudioQuality
-): string | null {
+export function isLocalRecordPlayable(track: LocalPlaylistTrackRecord): boolean {
   if (track.streamUrl?.trim()) {
-    return track.streamUrl.trim();
+    return true;
   }
-  return resolveTrackAudioStreamUrl(
+  return hasPlayableTrackSource({
+    sourceType: track.provider,
+    sourceRef: {
+      provider: track.provider,
+      trackId: track.providerTrackId
+    }
+  });
+}
+
+export async function resolveLocalRecordPlaybackSource(
+  track: LocalPlaylistTrackRecord,
+  quality: ProviderAudioQuality,
+  signal?: AbortSignal
+): Promise<ResolvedTrackAudioSource | null> {
+  const explicitUrl = track.streamUrl?.trim();
+  if (explicitUrl) {
+    if (explicitUrl.startsWith("/v1/")) {
+      return {
+        url: `${apiBaseUrl}${explicitUrl}`,
+        useCredentials: true
+      };
+    }
+    const isApiProxy = apiBaseUrl ? explicitUrl.startsWith(`${apiBaseUrl}/v1/`) : false;
+    return {
+      url: explicitUrl,
+      useCredentials: isApiProxy
+    };
+  }
+  return resolveTrackDirectPlaybackSource(
     {
       sourceType: track.provider,
       sourceRef: {
@@ -58,7 +86,8 @@ export function resolveLocalRecordStreamUrl(
         trackId: track.providerTrackId
       }
     },
-    quality
+    quality,
+    signal
   );
 }
 

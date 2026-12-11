@@ -112,7 +112,7 @@ export function AlistPlaylistsView() {
       token: config.token
     });
 
-    const streamUrl = soqaroApi.getAlistStreamUrl(fileDetail.rawUrl);
+    const streamUrl = fileDetail.rawUrl;
 
     // Try to fetch LRC lyrics if available
     let lyrics: string | null = null;

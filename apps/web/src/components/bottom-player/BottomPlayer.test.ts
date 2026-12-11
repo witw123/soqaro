@@ -185,14 +185,15 @@ describe("BottomPlayer source", () => {
     expect(playerSource).toContain("pipWindow={miniPlayerWindow}");
   });
 
-  it("streams personal playback directly from upstream URLs with credentials", () => {
+  it("resolves personal playback via direct upstream URLs and applies crossOrigin per source", () => {
     const localPlayerSource = readFileSync(
       new URL("../../features/playback/local-player-context.tsx", import.meta.url),
       "utf8"
     );
 
-    expect(localPlayerSource).toContain('crossOrigin="use-credentials"');
-    expect(localPlayerSource).toContain("resolveLocalRecordStreamUrl");
+    expect(localPlayerSource).toContain("resolveLocalRecordPlaybackSource");
+    expect(localPlayerSource).toContain("applyAudioSource");
+    expect(localPlayerSource).not.toContain('crossOrigin="use-credentials"');
   });
 
   it("cascades roomId down to player layouts and queue drawers for asset recovery actions", () => {

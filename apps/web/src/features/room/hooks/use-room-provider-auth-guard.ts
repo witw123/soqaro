@@ -92,7 +92,7 @@ export function useRoomProviderAuthGuard(options: {
     ) {
       const isConnected =
         streamErrorLoginProvider === "netease" ? neteaseConnected : qqmusicConnected;
-      if (!isConnected) {
+      if (!isConnected || streamError?.authRequired) {
         missing.unshift(streamErrorLoginProvider);
       }
     }
@@ -103,12 +103,14 @@ export function useRoomProviderAuthGuard(options: {
     qqmusicConnected,
     qqmusicFetched,
     requiredProviders,
+    streamError?.authRequired,
     streamErrorLoginProvider
   ]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [focusedProvider, setFocusedProvider] = useState<RoomLoginProvider | null>(null);
   const promptedKeysRef = useRef<Set<string>>(new Set());
+  const authErrorPromptedRef = useRef<string | null>(null);
   const prevConnectedRef = useRef<Record<RoomLoginProvider, boolean>>({
     netease: false,
     qqmusic: false
@@ -120,7 +122,36 @@ export function useRoomProviderAuthGuard(options: {
   useEffect(() => {
     setModalOpen(false);
     setFocusedProvider(null);
+    authErrorPromptedRef.current = null;
   }, [roomId]);
+
+  // If direct audio resolution fails with an auth/expired error, refresh cached account state
+  // and immediately prompt the user to sign in again.
+  useEffect(() => {
+    if (!roomId || !streamError?.authRequired || !streamErrorLoginProvider) {
+      return;
+    }
+    if (userId) {
+      void queryClient.invalidateQueries({
+        queryKey: ["provider-account", userId, streamErrorLoginProvider]
+      });
+    }
+    const promptKey = `${roomId}:${streamErrorLoginProvider}:${streamError.trackId}:${streamError.code ?? ""}`;
+    if (authErrorPromptedRef.current === promptKey) {
+      return;
+    }
+    authErrorPromptedRef.current = promptKey;
+    setFocusedProvider(streamErrorLoginProvider);
+    setModalOpen(true);
+  }, [
+    queryClient,
+    roomId,
+    streamError?.authRequired,
+    streamError?.code,
+    streamError?.trackId,
+    streamErrorLoginProvider,
+    userId
+  ]);
 
   // Auto-prompt once per room+provider when entering a room (or when a new provider is introduced)
   // and the member has not bound that platform account.

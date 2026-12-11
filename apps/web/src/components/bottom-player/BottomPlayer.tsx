@@ -611,7 +611,6 @@ function BottomPlayerBase({
       {desktopLyricsSource === "room" ? <audio
         ref={audioRef}
         className="hidden"
-        crossOrigin="use-credentials"
         playsInline
         webkit-playsinline="true"
         onLoadedMetadata={() => {

@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import {
+  errorCodes,
   isRoomLoginProvider,
+  type ErrorCode,
   type PlaybackSnapshot,
   type RoomLoginProvider,
   type TrackMeta
 } from "@soqaro/shared";
 import {
-  resolveTrackAudioStreamUrl,
+  applyAudioSource,
+  resolveTrackDirectPlaybackSource,
+  SoqaroApiError,
   type ProviderAudioQuality
 } from "@/lib/network/soqaro-api";
 import { resolveRoomPlaybackPositionMs } from "@/features/playback/room-playback-clock";
@@ -17,10 +21,19 @@ const DRIFT_CORRECTION_INTERVAL_MS = 1_000;
 const DRIFT_RESEEK_THRESHOLD_SEC = 0.8;
 const PAUSED_RESEEK_THRESHOLD_SEC = 0.4;
 
+const PROVIDER_AUTH_ERROR_CODES = new Set<ErrorCode>([
+  errorCodes.neteaseAccountRequired,
+  errorCodes.neteaseAuthExpired,
+  errorCodes.qqMusicAccountRequired,
+  errorCodes.qqMusicAuthExpired
+]);
+
 export type RoomStreamError = {
   provider: RoomLoginProvider | null;
   trackId: string;
   message: string;
+  code?: ErrorCode | null;
+  authRequired?: boolean;
 };
 
 type UseRoomDirectPlaybackOptions = {
@@ -38,6 +51,54 @@ function appendRetryParam(url: string, retryNonce: number) {
   if (retryNonce <= 0) return url;
   const separator = url.includes("?") ? "&" : "?";
   return `${url}${separator}r=${retryNonce}`;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function formatResolveError(
+  error: unknown,
+  track: TrackMeta
+): RoomStreamError {
+  const loginProvider = isRoomLoginProvider(track.sourceType) ? track.sourceType : null;
+  const providerLabel = loginProvider === "netease" ? "网易云音乐" : "QQ音乐";
+
+  if (error instanceof SoqaroApiError) {
+    const authRequired = Boolean(error.code && PROVIDER_AUTH_ERROR_CODES.has(error.code));
+    if (authRequired && loginProvider) {
+      const isExpired =
+        error.code === errorCodes.neteaseAuthExpired ||
+        error.code === errorCodes.qqMusicAuthExpired;
+      return {
+        provider: loginProvider,
+        trackId: track.id,
+        code: error.code,
+        authRequired: true,
+        message: isExpired
+          ? `${providerLabel}登录已过期，请重新扫码登录。`
+          : `当前房间播放${providerLabel}歌曲，请先登录${providerLabel}账号。`
+      };
+    }
+
+    return {
+      provider: loginProvider,
+      trackId: track.id,
+      code: error.code,
+      authRequired: false,
+      message: error.message || "无法获取上游音源地址，请稍后重试。"
+    };
+  }
+
+  return {
+    provider: loginProvider,
+    trackId: track.id,
+    code: null,
+    authRequired: false,
+    message: loginProvider
+      ? `无法获取${providerLabel}音源，请确认已登录对应账号或重试。`
+      : "音频流加载失败，请稍后重试。"
+  };
 }
 
 export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
@@ -88,7 +149,7 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       const audio = audioRef.current;
       const snap = playbackRef.current;
       const track = currentTrackRef.current;
-      if (!audio || !activeRef.current || !snap || !track) {
+      if (!audio || !activeRef.current || !snap || !track || !audio.getAttribute("src")) {
         return true;
       }
 
@@ -159,12 +220,17 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     audio.volume = Math.max(0, Math.min(1, volume));
   }, [active, audioRef, volume]);
 
-  // Load/unload upstream stream URL whenever active track, mediaEpoch, quality, or retry changes.
+  const activeTrackId = currentTrack?.id ?? null;
+  const activeSourceType = currentTrack?.sourceType ?? null;
+  const activeSourceRefId = currentTrack?.sourceRef?.trackId ?? null;
+  const activeMediaEpoch = playback?.mediaEpoch ?? null;
+
+  // Resolve and load upstream direct audio source whenever track, mediaEpoch, quality, or retry changes.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    if (!active || !playback || !currentTrack) {
+    if (!active || !activeTrackId || activeMediaEpoch === null) {
       playAttemptIdRef.current += 1;
       loadedSourceKeyRef.current = null;
       if (!audio.paused) {
@@ -179,31 +245,93 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       return;
     }
 
-    const baseStreamUrl = resolveTrackAudioStreamUrl(currentTrack, preferredQuality);
-    if (!baseStreamUrl) {
-      setStreamError({
-        provider: isRoomLoginProvider(currentTrack.sourceType) ? currentTrack.sourceType : null,
-        trackId: currentTrack.id,
-        message: "当前歌曲缺少可播放的上游音源地址。"
-      });
+    const track = currentTrackRef.current;
+    if (!track || track.id !== activeTrackId) return;
+
+    const nextSourceKey = `${activeTrackId}|${activeSourceType ?? ""}|${activeSourceRefId ?? ""}|${activeMediaEpoch}|${preferredQuality}|${retryNonce}`;
+    if (loadedSourceKeyRef.current === nextSourceKey) {
       return;
     }
 
-    const streamUrl = appendRetryParam(baseStreamUrl, retryNonce);
-    const nextSourceKey = `${currentTrack.id}|${playback.mediaEpoch}|${streamUrl}`;
-    if (loadedSourceKeyRef.current !== nextSourceKey) {
-      loadedSourceKeyRef.current = nextSourceKey;
-      setStreamError(null);
-      audio.crossOrigin = "use-credentials";
-      audio.pause();
-      audio.src = streamUrl;
-      audio.load();
-    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setStreamError(null);
 
+    void resolveTrackDirectPlaybackSource(track, preferredQuality, controller.signal)
+      .then((resolved) => {
+        if (cancelled || !activeRef.current) return;
+        const element = audioRef.current;
+        if (!element) return;
+
+        if (!resolved) {
+          loadedSourceKeyRef.current = null;
+          element.pause();
+          if (element.hasAttribute("src")) {
+            element.removeAttribute("src");
+            element.load();
+          }
+          setStreamError({
+            provider: isRoomLoginProvider(track.sourceType) ? track.sourceType : null,
+            trackId: track.id,
+            code: null,
+            authRequired: false,
+            message: "当前歌曲缺少可播放的上游音源地址。"
+          });
+          return;
+        }
+
+        // Only append cache-busting retry query param to Soqaro proxy URLs (Bilibili);
+        // third-party signed CDN URLs (NetEase/QQ Music/Alist) are freshly resolved on retry.
+        const finalSource = resolved.useCredentials
+          ? { ...resolved, url: appendRetryParam(resolved.url, retryNonce) }
+          : resolved;
+
+        loadedSourceKeyRef.current = nextSourceKey;
+        element.pause();
+        applyAudioSource(element, finalSource);
+        element.load();
+        void syncElementToPlayback({ forceSeek: true });
+      })
+      .catch((error) => {
+        if (cancelled || isAbortError(error) || !activeRef.current) {
+          return;
+        }
+        const element = audioRef.current;
+        loadedSourceKeyRef.current = null;
+        if (element) {
+          element.pause();
+          if (element.hasAttribute("src")) {
+            element.removeAttribute("src");
+            element.load();
+          }
+        }
+        setStreamError(formatResolveError(error, track));
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    active,
+    activeMediaEpoch,
+    activeSourceRefId,
+    activeSourceType,
+    activeTrackId,
+    audioRef,
+    preferredQuality,
+    retryNonce,
+    syncElementToPlayback
+  ]);
+
+  // Sync play/pause/seek state onto the already-loaded audio element.
+  useEffect(() => {
+    if (!active || !playback || !currentTrack || !loadedSourceKeyRef.current) {
+      return;
+    }
     void syncElementToPlayback({ forceSeek: true });
   }, [
     active,
-    audioRef,
     currentTrack,
     playback,
     playback?.currentTrackId,
@@ -212,8 +340,6 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     playback?.status,
     playback?.positionMs,
     playback?.startedAt,
-    preferredQuality,
-    retryNonce,
     syncElementToPlayback
   ]);
 
@@ -234,8 +360,10 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       setStreamError({
         provider: loginProvider,
         trackId: track.id,
+        code: null,
+        authRequired: false,
         message: loginProvider
-          ? `无法获取${loginProvider === "netease" ? "网易云音乐" : "QQ音乐"}音源，请确认已登录对应账号或重试。`
+          ? `无法播放${loginProvider === "netease" ? "网易云音乐" : "QQ音乐"}直链，请尝试重试或重新登录账号。`
           : "音频流加载失败，请稍后重试。"
       });
     };

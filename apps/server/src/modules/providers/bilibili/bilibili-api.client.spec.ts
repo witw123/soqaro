@@ -3,9 +3,10 @@ import {
   BilibiliApiClient,
   isAllowedBilibiliAudioHost,
   isAllowedBilibiliSubtitleHost,
+  looksLikeMp4Container,
   sortBilibiliAudioUrls
 } from "./bilibili-api.client";
-import { BilibiliWbiSigner } from "./bilibili-wbi";
+import { BilibiliWbiSigner, shouldRefreshWbi } from "./bilibili-wbi";
 
 describe("BilibiliApiClient SSRF protections", () => {
   afterEach(() => {
@@ -144,5 +145,68 @@ describe("BilibiliApiClient SSRF protections", () => {
       expect.any(Function),
       { maxRedirects: 3, allowNonStandardPorts: true, allowSyntheticDns: true }
     );
+  });
+
+  it("refreshes WBI keys when playurl returns v_voucher or WBI signature error", async () => {
+    expect(shouldRefreshWbi(-403, "wbi expired", false)).toBe(true);
+    expect(shouldRefreshWbi(-403, "签名失效", false)).toBe(true);
+    expect(shouldRefreshWbi(0, "0", true)).toBe(true);
+    expect(shouldRefreshWbi(0, "0", false)).toBe(false);
+
+    const client = new BilibiliApiClient();
+    jest.spyOn(client, "getGuestCookies").mockResolvedValue("buvid3=valid");
+    const signSpy = jest
+      .spyOn(BilibiliWbiSigner, "sign")
+      .mockResolvedValueOnce("bvid=BV1Test&cid=1&w_rid=stale&wts=1")
+      .mockResolvedValueOnce("bvid=BV1Test&cid=1&w_rid=fresh&wts=2");
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 0, message: "0", data: { v_voucher: "voucher_1" } }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            code: 0,
+            message: "0",
+            data: { dash: { audio: [{ id: 30280, baseUrl: "https://upos-sz-mirrorhw.bilivideo.com/ok.m4s", bandwidth: 192000 }] } }
+          }),
+          { status: 200 }
+        )
+      );
+
+    const data = await client.getPlayUrl("BV1Test", 1);
+    expect(data.dash?.audio?.[0]?.id).toBe(30280);
+    expect(signSpy).toHaveBeenNthCalledWith(1, expect.any(Object), "buvid3=valid", false);
+    expect(signSpy).toHaveBeenNthCalledWith(2, expect.any(Object), "buvid3=valid", true);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("probes candidates with host failure deduplication and validates MP4 ftyp for durl", async () => {
+    const mp4Head = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+    const flvHead = new Uint8Array([0x46, 0x4c, 0x56, 0x01, 0x05, 0x00, 0x00, 0x00, 0x09]);
+    expect(looksLikeMp4Container(mp4Head)).toBe(true);
+    expect(looksLikeMp4Container(flvHead)).toBe(false);
+
+    const spy = jest
+      .spyOn(providerFetch, "fetchProviderUrl")
+      .mockResolvedValueOnce(new Response("forbidden", { status: 403 }))
+      .mockResolvedValueOnce(new Response(flvHead, { status: 206 }))
+      .mockResolvedValueOnce(new Response(mp4Head, { status: 206 }));
+
+    const client = new BilibiliApiClient();
+    const probed = await client.probeAudioCandidates(
+      [
+        "https://bad-host.bilivideo.com/a.mp4",
+        "https://bad-host.bilivideo.com/b.mp4",
+        "https://flv-host.bilivideo.com/c.flv",
+        "https://good-host.bilivideo.com/d.mp4"
+      ],
+      { requireMp4Ftyp: true }
+    );
+
+    // bad-host/b.mp4 must be skipped because bad-host already failed
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(probed?.[0]).toBe("https://good-host.bilivideo.com/d.mp4");
   });
 });

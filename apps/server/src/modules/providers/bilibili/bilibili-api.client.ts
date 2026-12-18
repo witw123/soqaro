@@ -4,17 +4,24 @@ import type {
   BilibiliSubtitleItem,
   BilibiliSubtitleMeta
 } from "./bilibili-subtitle";
-import { BilibiliWbiSigner } from "./bilibili-wbi";
+import { BilibiliWbiSigner, shouldRefreshWbi } from "./bilibili-wbi";
 import { ConcurrencyGate } from "../provider-concurrency";
 import { fetchProviderUrl } from "../provider-fetch";
 
-const BILIBILI_UA =
+export const BILIBILI_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
-const BILIBILI_REFERER = "https://www.bilibili.com/";
+export const BILIBILI_REFERER = "https://www.bilibili.com/";
 
 const BILIBILI_TV_APPKEY = "4409e200fedc5a43";
 const BILIBILI_TV_APPSEC = "59b43e04ad6965f34319062b425580dd";
 const BILIBILI_TV_UA = "Bilibili/7.20.0 (Android; 10)";
+const AUDIO_PROBE_RANGE = "bytes=0-4095";
+const AUDIO_PROBE_TIMEOUT_MS = 3_000;
+
+/** Browser-playable Bilibili guest AAC track IDs ordered highest to lowest. */
+export const BILIBILI_AAC_AUDIO_IDS = [30280, 30232, 30216] as const;
+
+export type BilibiliRequestedQuality = "standard" | "high" | "exhigh" | "lossless" | "hires";
 
 const BILIBILI_SUBTITLE_HOST_SUFFIXES = ["hdslb.com", "bilibili.com", "biliapi.net"] as const;
 const BILIBILI_AUDIO_HOST_SUFFIXES = [
@@ -41,12 +48,55 @@ export function isAllowedBilibiliAudioHost(hostname: string): boolean {
   return matchesAllowedSuffix(hostname, BILIBILI_AUDIO_HOST_SUFFIXES);
 }
 
-function normalizeBilibiliHttpsUrl(rawUrl: string): string {
+export function normalizeBilibiliHttpsUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (trimmed.startsWith("//")) {
     return `https:${trimmed}`;
   }
   return trimmed.replace(/^http:\/\//i, "https://");
+}
+
+/**
+ * Checks whether the leading bytes look like an ISO BMFF / MP4 container (`ftyp` box at offset 4..8).
+ * Prevents feeding legacy FLV durl streams that `<audio>` cannot decode.
+ */
+export function looksLikeMp4Container(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 8) return false;
+  return (
+    bytes[4] === 0x66 && // f
+    bytes[5] === 0x74 && // t
+    bytes[6] === 0x79 && // y
+    bytes[7] === 0x70 // p
+  );
+}
+
+export function extractBilibiliAudioTier(quality?: BilibiliRequestedQuality): "192k" | "132k" | "64k" {
+  if (quality === "standard") return "64k";
+  if (quality === "high") return "132k";
+  return "192k";
+}
+
+/**
+ * Maps requested audio quality to Bilibili AAC stream ID priority order (matching bili-music).
+ */
+export function getBilibiliAacCandidateIds(quality?: BilibiliRequestedQuality): readonly number[] {
+  switch (extractBilibiliAudioTier(quality)) {
+    case "64k":
+      return [30216, 30232, 30280];
+    case "132k":
+      return [30232, 30216, 30280];
+    case "192k":
+    default:
+      return [30280, 30232, 30216];
+  }
+}
+
+function extractUrlHost(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "<invalid-host>";
+  }
 }
 
 function extractResponseHeaders(res: Response): Record<string, string> {
@@ -103,24 +153,36 @@ export type BilibiliViewData = {
     part: string;
     duration: number;
   }>;
+  v_voucher?: string;
+};
+
+export type BilibiliDashAudioStream = {
+  id: number;
+  baseUrl?: string;
+  base_url?: string;
+  backupUrl?: string[];
+  backup_url?: string[];
+  bandwidth: number;
+  codecs?: string;
+  mimeType?: string;
+  mime_type?: string;
+};
+
+export type BilibiliDurlStream = {
+  order: number;
+  length: number;
+  size: number;
+  url: string;
+  backup_url?: string[];
+  backupUrl?: string[];
 };
 
 export type BilibiliPlayUrlData = {
+  v_voucher?: string;
   dash?: {
-    audio?: Array<{
-      id: number;
-      baseUrl: string;
-      backupUrl?: string[];
-      bandwidth: number;
-      codecs: string;
-    }>;
+    audio?: BilibiliDashAudioStream[];
   };
-  durl?: Array<{
-    order: number;
-    length: number;
-    size: number;
-    url: string;
-  }>;
+  durl?: BilibiliDurlStream[];
 };
 
 export type BilibiliSearchItem = {
@@ -195,10 +257,28 @@ export type BilibiliRankingItem = {
   };
 };
 
+export function extractDashStreamUrls(stream: BilibiliDashAudioStream): string[] {
+  const baseUrl = stream.baseUrl ?? stream.base_url;
+  const backups = [
+    ...(Array.isArray(stream.backupUrl) ? stream.backupUrl : []),
+    ...(Array.isArray(stream.backup_url) ? stream.backup_url : [])
+  ];
+  return sortBilibiliAudioUrls(baseUrl, backups).map(normalizeBilibiliHttpsUrl);
+}
+
+export function extractDurlStreamUrls(durl: BilibiliDurlStream): string[] {
+  const backups = [
+    ...(Array.isArray(durl.backupUrl) ? durl.backupUrl : []),
+    ...(Array.isArray(durl.backup_url) ? durl.backup_url : [])
+  ];
+  return sortBilibiliAudioUrls(durl.url, backups).map(normalizeBilibiliHttpsUrl);
+}
+
 /**
  * CDN 节点优先级评分：
- * 官方骨干 CDN (如 *.bilivideo.com, *.hdslb.com) -> +10
- * 边缘 P2P MCDN (如 mcdn., szbdyd.com) -> -10 (容易超时或 403)
+ * 官方骨干 CDN (如 upos-*.bilivideo.com, *.hdslb.com, akamaized.net) -> +10
+ * 区域节点 (cn-*.bilivideo.com) -> +5
+ * 边缘 P2P MCDN (如 mcdn., szbdyd.com, mountaintoys.cn) -> -10 (存活短、易 404/403)
  */
 export function scoreBilibiliCdnUrl(url: string): number {
   try {
@@ -231,16 +311,31 @@ export function scoreBilibiliCdnUrl(url: string): number {
 
 export function sortBilibiliAudioUrls(baseUrl?: string, backupUrls: string[] = []): string[] {
   const allUrls: string[] = [];
-  if (baseUrl) allUrls.push(baseUrl);
+  if (baseUrl?.trim()) allUrls.push(baseUrl.trim());
   if (Array.isArray(backupUrls)) {
-    allUrls.push(...backupUrls);
+    for (const item of backupUrls) {
+      if (typeof item === "string" && item.trim()) {
+        allUrls.push(item.trim());
+      }
+    }
   }
 
-  // 去重
-  const uniqueUrls = Array.from(new Set(allUrls.filter(Boolean)));
+  // Deduplicate while preserving order within same score tier
+  const uniqueUrls = Array.from(new Set(allUrls));
 
-  // 按 CDN 得分降序排序（高优先级靠前）
+  // Stable sort by CDN score descending (mirrors before cn- before mcdn)
   return uniqueUrls.sort((a, b) => scoreBilibiliCdnUrl(b) - scoreBilibiliCdnUrl(a));
+}
+
+function readSetCookieHeaders(response: Response): string[] {
+  const headersWithGetSetCookie = response.headers as unknown as {
+    getSetCookie?: () => string[];
+  };
+  if (typeof headersWithGetSetCookie.getSetCookie === "function") {
+    return headersWithGetSetCookie.getSetCookie();
+  }
+  const single = response.headers.get("set-cookie");
+  return single ? [single] : [];
 }
 
 @Injectable()
@@ -257,7 +352,9 @@ export class BilibiliApiClient {
   }
 
   /**
-   * 免登录获取完整访客 Cookie（b_nut, buvid3, buvid4 等），满足 B 站 WAF 反爬校验
+   * 免登录获取完整访客 Cookie（b_nut, buvid3, buvid4），参考 bili-music 的两步发行策略：
+   * 1. 请求主页获取 Set-Cookie (buvid3 / buvid4 / b_nut)；
+   * 2. 若缺 buvid3 或 buvid4，携带已有 Cookie 调用 SPI 补齐。
    */
   async getGuestCookies(forceRefresh = false): Promise<string> {
     const now = Date.now();
@@ -266,71 +363,76 @@ export class BilibiliApiClient {
     }
 
     try {
-      // 并发获取：1. 主页基础会话 cookie（含 b_nut）；2. 访客 SPI 凭据（buvid3 / buvid4）
-      const [homeSettled, spiSettled] = await Promise.allSettled([
-        fetchUpstream("https://www.bilibili.com/", {
-          headers: {
-            "User-Agent": BILIBILI_UA
-          }
-        }),
-        fetchUpstream("https://api.bilibili.com/x/frontend/finger/spi", {
+      const cookieMap = new Map<string, string>();
+      try {
+        const homeRes = await fetchUpstream("https://www.bilibili.com/", {
           headers: {
             "User-Agent": BILIBILI_UA,
-            Referer: BILIBILI_REFERER
+            Referer: BILIBILI_REFERER,
+            "Accept-Encoding": "identity"
           }
-        })
-      ]);
-
-      const homeCookies: string[] =
-        homeSettled.status === "fulfilled"
-          ? typeof (homeSettled.value.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie === "function"
-            ? (homeSettled.value.headers as unknown as { getSetCookie: () => string[] }).getSetCookie()
-            : [homeSettled.value.headers.get("set-cookie")].filter((c): c is string => Boolean(c))
-          : [];
-
-      const cookieParts: string[] = [];
-      for (const raw of homeCookies) {
-        if (typeof raw === "string") {
-          const item = raw.split(";")[0]?.trim();
-          if (item) cookieParts.push(item);
+        });
+        for (const raw of readSetCookieHeaders(homeRes)) {
+          const first = raw.split(";")[0]?.trim();
+          if (!first) continue;
+          const eq = first.indexOf("=");
+          if (eq <= 0) continue;
+          const key = first.slice(0, eq).trim();
+          const val = first.slice(eq + 1).trim();
+          if (key && val) {
+            cookieMap.set(key, val);
+          }
         }
+        await homeRes.body?.cancel().catch(() => {});
+      } catch (err) {
+        this.logger.warn(`Failed to fetch Bilibili homepage cookie: ${err instanceof Error ? err.message : String(err)}`);
       }
 
-      if (spiSettled.status === "fulfilled" && spiSettled.value.ok) {
-        const spiJson = (await spiSettled.value.json()) as {
-          code: number;
-          data?: { b_3?: string; b_4?: string };
+      if (!cookieMap.has("buvid3") || !cookieMap.has("buvid4")) {
+        const spiHeaders: Record<string, string> = {
+          "User-Agent": BILIBILI_UA,
+          Referer: BILIBILI_REFERER,
+          "Accept-Encoding": "identity"
         };
-        if (spiJson.code === 0 && spiJson.data?.b_3) {
-          cookieParts.push(`buvid3=${encodeURIComponent(spiJson.data.b_3)}`);
-          cookieParts.push(`buvid4=${encodeURIComponent(spiJson.data.b_4 ?? spiJson.data.b_3)}`);
+        if (cookieMap.size > 0) {
+          spiHeaders.Cookie = Array.from(cookieMap.entries())
+            .map(([k, v]) => `${k}=${v}`)
+            .join("; ");
+        }
+        const spiRes = await fetchUpstream("https://api.bilibili.com/x/frontend/finger/spi", {
+          headers: spiHeaders
+        });
+        if (spiRes.ok) {
+          const spiJson = (await spiRes.json()) as {
+            code: number;
+            data?: { b_3?: string; b_4?: string };
+          };
+          if (spiJson.code === 0 && spiJson.data?.b_3) {
+            if (!cookieMap.has("buvid3")) {
+              cookieMap.set("buvid3", encodeURIComponent(spiJson.data.b_3));
+            }
+            if (!cookieMap.has("buvid4")) {
+              cookieMap.set("buvid4", encodeURIComponent(spiJson.data.b_4 ?? spiJson.data.b_3));
+            }
+          }
+        } else {
+          await spiRes.body?.cancel().catch(() => {});
         }
       }
 
-      cookieParts.push("CURRENT_FNVAL=4048");
-      cookieParts.push("_uuid=auto");
-
-      // 按 key 去重合并
-      const map = new Map<string, string>();
-      for (const part of cookieParts) {
-        const [k, ...v] = part.split("=");
-        if (k && v.length > 0) {
-          map.set(k.trim(), v.join("=").trim());
-        }
-      }
-      const hasRealBuvid = map.has("buvid3") || map.has("buvid4");
+      const hasRealBuvid = cookieMap.has("buvid3") || cookieMap.has("buvid4");
       if (!hasRealBuvid) {
-        // Avoid caching a buvid-less cookie string for 6h, which triggers Bilibili 412 WAF.
+        // Avoid caching a buvid-less cookie string, which triggers Bilibili 412 WAF.
         this.invalidateGuestCookies();
         return "buvid3=auto; buvid4=auto; CURRENT_FNVAL=4048;";
       }
 
-      const combined = Array.from(map.entries())
+      cookieMap.set("CURRENT_FNVAL", "4048");
+      const combined = Array.from(cookieMap.entries())
         .map(([k, v]) => `${k}=${v}`)
         .join("; ");
 
       this.cachedCookies = combined;
-      // 缓存 6 小时
       this.cookiesExpiresAt = now + 6 * 3600 * 1000;
       return this.cachedCookies;
     } catch (err) {
@@ -352,6 +454,7 @@ export class BilibiliApiClient {
         headers: {
           "User-Agent": BILIBILI_UA,
           Referer: BILIBILI_REFERER,
+          "Accept-Encoding": "identity",
           Cookie: cookie
         }
       });
@@ -387,38 +490,76 @@ export class BilibiliApiClient {
       return cached.data;
     }
 
-    const url = `https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`;
-    const json = await this.fetchWebApiJson<BilibiliViewData>(url, "view");
-    if (json.code !== 0 || !json.data) {
-      throw new Error(`Bilibili video not found: ${json.message || "Unknown error"}`);
+    // Prefer WBI-signed /x/web-interface/wbi/view (matching bili-music), falling back to plain view.
+    let data: BilibiliViewData | null = null;
+    try {
+      const cookie = await this.getGuestCookies();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const signed = await BilibiliWbiSigner.sign({ bvid }, cookie, attempt > 0);
+        const wbiUrl = `https://api.bilibili.com/x/web-interface/wbi/view?${signed}`;
+        const res = await fetchUpstream(wbiUrl, {
+          headers: {
+            "User-Agent": BILIBILI_UA,
+            Referer: BILIBILI_REFERER,
+            "Accept-Encoding": "identity",
+            Cookie: cookie
+          }
+        });
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          break;
+        }
+        const json = (await res.json()) as { code: number; message?: string; data?: BilibiliViewData };
+        const hasVVoucher = Boolean(json.data?.v_voucher);
+        if (attempt === 0 && shouldRefreshWbi(json.code, json.message ?? "", hasVVoucher)) {
+          BilibiliWbiSigner.invalidateCache();
+          continue;
+        }
+        if (json.code === 0 && json.data && !hasVVoucher) {
+          data = json.data;
+        }
+        break;
+      }
+    } catch {
+      data = null;
+    }
+
+    if (!data) {
+      const url = `https://api.bilibili.com/x/web-interface/view?bvid=${encodeURIComponent(bvid)}`;
+      const json = await this.fetchWebApiJson<BilibiliViewData>(url, "view");
+      if (json.code !== 0 || !json.data) {
+        throw new Error(`Bilibili video not found: ${json.message || "Unknown error"}`);
+      }
+      data = json.data;
     }
 
     // 缓存 5 分钟
-    this.videoViewCache.set(bvid, { data: json.data, expiresAt: now + 5 * 60 * 1000 });
+    this.videoViewCache.set(bvid, { data, expiresAt: now + 5 * 60 * 1000 });
     if (this.videoViewCache.size > 200) {
       for (const [key, item] of this.videoViewCache.entries()) {
         if (item.expiresAt <= now) this.videoViewCache.delete(key);
       }
     }
 
-    return json.data;
+    return data;
   }
 
   private async requestWbiPlayUrl(
     bvid: string,
     cid: number,
-    cookie: string
-  ): Promise<{ data?: BilibiliPlayUrlData; wafBlocked: boolean }> {
+    cookie: string,
+    forceRefreshWbi = false
+  ): Promise<{ data?: BilibiliPlayUrlData; wafBlocked: boolean; wbiNeedsRefresh: boolean }> {
     const signedQuery = await BilibiliWbiSigner.sign(
       {
         bvid,
         cid,
-        qn: 64,
+        qn: 0,
         fnval: 4048,
-        fnver: 0,
-        fourk: 1
+        fnver: 0
       },
-      cookie
+      cookie,
+      forceRefreshWbi
     );
     const url = `https://api.bilibili.com/x/player/wbi/playurl?${signedQuery}`;
     const res = await fetchUpstream(url, {
@@ -426,41 +567,59 @@ export class BilibiliApiClient {
         "User-Agent": BILIBILI_UA,
         Referer: `https://www.bilibili.com/video/${bvid}`,
         Origin: "https://www.bilibili.com",
+        "Accept-Encoding": "identity",
         Cookie: cookie
       }
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       this.logger.warn(`Bilibili WBI playurl HTTP ${res.status}, trying fallback.`);
-      return { wafBlocked: res.status === 412 || res.status === 403 };
+      return { wafBlocked: res.status === 412 || res.status === 403, wbiNeedsRefresh: false };
     }
-    const json = (await res.json()) as { code: number; message: string; data?: BilibiliPlayUrlData };
+    const json = (await res.json()) as { code: number; message?: string; data?: BilibiliPlayUrlData };
+    const hasVVoucher = Boolean(json.data?.v_voucher);
+    if (shouldRefreshWbi(json.code, json.message ?? "", hasVVoucher)) {
+      this.logger.warn(
+        `Bilibili WBI playurl requested key refresh (code ${json.code}, v_voucher=${hasVVoucher}).`
+      );
+      return { wafBlocked: false, wbiNeedsRefresh: true };
+    }
     if (json.code === 0 && json.data) {
-      return { data: json.data, wafBlocked: false };
+      return { data: json.data, wafBlocked: false, wbiNeedsRefresh: false };
     }
-    this.logger.warn(`Bilibili WBI playurl returned code ${json.code} (${json.message}), trying fallback.`);
-    return { wafBlocked: json.code === -412 || json.code === -352 || json.code === -403 };
+    this.logger.warn(`Bilibili WBI playurl returned code ${json.code} (${json.message ?? ""}), trying fallback.`);
+    return {
+      wafBlocked: json.code === -412 || json.code === -352 || json.code === -403,
+      wbiNeedsRefresh: false
+    };
   }
 
   /**
-   * 获取视频播放流：三级容灾架构
-   * 1. 优先使用 Web 端 WBI 签名 playurl 接口（带 Origin 与完整视频 Referer，遇风控自动刷新访客 Cookie 重试）；
-   * 2. 次选 Web 端普通 playurl 接口；
-   * 3. 终极兜底：TV 端 UGC playurl 接口（官方客户端 appkey 签名，免登录无 412 风控）。
+   * 获取视频播放流：三级容灾架构（结合 bili-music 的 WBI/v_voucher 刷新策略）
+   * 1. Web WBI playurl（遇 v_voucher / WBI 签名失效刷新 WBI 重试；遇 412/-412/-352 刷新访客 Cookie + WBI 重试）；
+   * 2. Web 普通 playurl；
+   * 3. TV 端 UGC playurl 兜底。
    */
   async getPlayUrl(bvid: string, cid: number, aid?: number): Promise<BilibiliPlayUrlData> {
     let cookie = await this.getGuestCookies();
 
-    // 1. 尝试 Web WBI 接口（若触发 WAF 风控码则刷新访客 Cookie + WBI Key 重试一次）
+    // 1. 尝试 Web WBI 接口
     try {
-      const firstAttempt = await this.requestWbiPlayUrl(bvid, cid, cookie);
+      const firstAttempt = await this.requestWbiPlayUrl(bvid, cid, cookie, false);
       if (firstAttempt.data) {
         return firstAttempt.data;
       }
-      if (firstAttempt.wafBlocked) {
+      if (firstAttempt.wbiNeedsRefresh) {
+        BilibiliWbiSigner.invalidateCache();
+        const retryAttempt = await this.requestWbiPlayUrl(bvid, cid, cookie, true);
+        if (retryAttempt.data) {
+          return retryAttempt.data;
+        }
+      } else if (firstAttempt.wafBlocked) {
         this.invalidateGuestCookies();
         BilibiliWbiSigner.invalidateCache();
         cookie = await this.getGuestCookies(true);
-        const retryAttempt = await this.requestWbiPlayUrl(bvid, cid, cookie);
+        const retryAttempt = await this.requestWbiPlayUrl(bvid, cid, cookie, true);
         if (retryAttempt.data) {
           return retryAttempt.data;
         }
@@ -471,20 +630,23 @@ export class BilibiliApiClient {
 
     // 2. 尝试普通 Web playurl 接口
     try {
-      const plainUrl = `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}&cid=${cid}&qn=64&fnval=4048&fnver=0&fourk=1`;
+      const plainUrl = `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}&cid=${cid}&qn=0&fnval=4048&fnver=0`;
       const res = await fetchUpstream(plainUrl, {
         headers: {
           "User-Agent": BILIBILI_UA,
           Referer: `https://www.bilibili.com/video/${bvid}`,
           Origin: "https://www.bilibili.com",
+          "Accept-Encoding": "identity",
           Cookie: cookie
         }
       });
       if (res.ok) {
         const json = (await res.json()) as { code: number; message: string; data?: BilibiliPlayUrlData };
-        if (json.code === 0 && json.data) {
+        if (json.code === 0 && json.data && !json.data.v_voucher) {
           return json.data;
         }
+      } else {
+        await res.body?.cancel().catch(() => {});
       }
     } catch (err) {
       this.logger.warn(`Bilibili plain playurl fallback failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -530,11 +692,19 @@ export class BilibiliApiClient {
 
     const res = await fetchUpstream(tvUrl, {
       headers: {
-        "User-Agent": BILIBILI_TV_UA
+        "User-Agent": BILIBILI_TV_UA,
+        "Accept-Encoding": "identity"
       }
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { code: number; message: string; durl?: Array<{ url: string; size: number; length: number }> };
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const json = (await res.json()) as {
+      code: number;
+      message: string;
+      durl?: Array<{ url: string; size: number; length: number; backup_url?: string[] }>;
+    };
     if (json.code === 0 && json.durl && json.durl.length > 0) {
       return {
         dash: undefined,
@@ -542,11 +712,94 @@ export class BilibiliApiClient {
           order: i + 1,
           length: d.length,
           size: d.size,
-          url: d.url.replace(/^http:\/\//i, "https://")
+          url: normalizeBilibiliHttpsUrl(d.url),
+          backup_url: d.backup_url?.map(normalizeBilibiliHttpsUrl)
         }))
       };
     }
     return null;
+  }
+
+  /**
+   * 实测探测候选音频流 URL（Range: bytes=0-4095），参考 bili-music 的 probe 策略：
+   * - 验证 HTTP 200/206 且返回非空字节；
+   * - 跳过同主机已失败的候选（FailedProbeHosts 去重）；
+   * - 当 requireMp4Ftyp=true（durl 兜底）时校验 MP4 `ftyp` 签名，过滤浏览器无法播放的 FLV。
+   * 返回按“首个探测通过的 URL 置顶”重排后的候选列表，若全部失败则返回 null。
+   */
+  async probeAudioCandidates(
+    candidateUrls: string[],
+    options?: { requireMp4Ftyp?: boolean }
+  ): Promise<string[] | null> {
+    const failedHosts = new Set<string>();
+    for (let i = 0; i < candidateUrls.length; i += 1) {
+      const candidate = normalizeBilibiliHttpsUrl(candidateUrls[i]!);
+      const host = extractUrlHost(candidate);
+      if (failedHosts.has(host)) {
+        continue;
+      }
+      const ok = await this.probeSingleAudioUrl(candidate, options?.requireMp4Ftyp === true);
+      if (ok) {
+        const remaining = candidateUrls.filter((_, idx) => idx !== i);
+        return [candidate, ...remaining];
+      }
+      failedHosts.add(host);
+    }
+    return null;
+  }
+
+  private async probeSingleAudioUrl(url: string, requireMp4Ftyp: boolean): Promise<boolean> {
+    const headers: Record<string, string> = {
+      "User-Agent": BILIBILI_UA,
+      Referer: BILIBILI_REFERER,
+      "Accept-Encoding": "identity",
+      Range: AUDIO_PROBE_RANGE
+    };
+
+    try {
+      const res = await this.fetchAudioCandidate(url, headers, "GET", AUDIO_PROBE_TIMEOUT_MS);
+      if (res.status !== 200 && res.status !== 206) {
+        await res.body?.cancel().catch(() => {});
+        return false;
+      }
+      const chunk = await this.readProbeHead(res.body);
+      if (chunk.byteLength === 0) {
+        return false;
+      }
+      if (requireMp4Ftyp && !looksLikeMp4Container(chunk)) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async readProbeHead(body: ReadableStream<Uint8Array> | null): Promise<Uint8Array> {
+    if (!body) return new Uint8Array(0);
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (total < 16) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    if (chunks.length === 0) return new Uint8Array(0);
+    if (chunks.length === 1) return chunks[0]!;
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    return merged;
   }
 
   async getVideoSubtitles(bvid: string, cid: number): Promise<BilibiliSubtitleMeta[]> {
@@ -557,6 +810,7 @@ export class BilibiliApiClient {
         headers: {
           "User-Agent": BILIBILI_UA,
           Referer: BILIBILI_REFERER,
+          "Accept-Encoding": "identity",
           Cookie: cookie
         }
       });
@@ -671,11 +925,13 @@ export class BilibiliApiClient {
   }
 
   /**
-   * 支持多 CDN URL 顺序尝试容灾，并在 403/节点受限时自动适配 TV 端请求头
+   * 支持多 CDN URL 顺序尝试容灾、失败主机去重、GET/HEAD + Range/If-Range 透传，
+   * 并在 403/节点受限时自动适配 TV 端请求头。
    */
   async fetchAudioStream(
     audioUrls: string | string[],
-    range?: string
+    range?: string,
+    options?: { method?: "GET" | "HEAD"; ifRange?: string }
   ): Promise<{
     status: number;
     headers: Record<string, string>;
@@ -686,34 +942,48 @@ export class BilibiliApiClient {
       throw new Error("No audio URLs provided to fetchAudioStream");
     }
 
+    const method = options?.method === "HEAD" ? "HEAD" : "GET";
     const defaultHeaders: Record<string, string> = {
       "User-Agent": BILIBILI_UA,
-      Referer: BILIBILI_REFERER
+      Referer: BILIBILI_REFERER,
+      "Accept-Encoding": "identity"
     };
     if (range) {
       defaultHeaders.Range = range;
     }
+    if (options?.ifRange) {
+      defaultHeaders["If-Range"] = options.ifRange;
+    }
 
     const tvHeaders: Record<string, string> = {
-      "User-Agent": BILIBILI_TV_UA
+      "User-Agent": BILIBILI_TV_UA,
+      "Accept-Encoding": "identity"
     };
     if (range) {
       tvHeaders.Range = range;
     }
+    if (options?.ifRange) {
+      tvHeaders["If-Range"] = options.ifRange;
+    }
 
     let lastError: unknown = null;
     let lastStatus: number | null = null;
+    const failedHosts = new Set<string>();
 
     for (let i = 0; i < urls.length; i++) {
       const url = normalizeBilibiliHttpsUrl(urls[i]!);
+      const host = extractUrlHost(url);
+      if (failedHosts.has(host)) {
+        continue;
+      }
 
       try {
-        const res = await this.fetchAudioCandidate(url, defaultHeaders);
+        const res = await this.fetchAudioCandidate(url, defaultHeaders, method);
         if (res.status === 200 || res.status === 206) {
           return {
             status: res.status,
             headers: extractResponseHeaders(res),
-            body: res.body
+            body: method === "HEAD" ? null : res.body
           };
         }
 
@@ -723,28 +993,28 @@ export class BilibiliApiClient {
 
         // 若返回 403，尝试 TV 端请求头（TV 流针对空 Referer + TV UA 开放）
         if (firstStatus === 403) {
-          const tvRes = await this.fetchAudioCandidate(url, tvHeaders);
+          const tvRes = await this.fetchAudioCandidate(url, tvHeaders, method);
           if (tvRes.status === 200 || tvRes.status === 206) {
             return {
               status: tvRes.status,
               headers: extractResponseHeaders(tvRes),
-              body: tvRes.body
+              body: method === "HEAD" ? null : tvRes.body
             };
           }
           lastStatus = tvRes.status;
           await tvRes.body?.cancel().catch(() => {});
         }
 
+        failedHosts.add(host);
         this.logger.warn(`Bilibili audio stream URL [${i + 1}/${urls.length}] returned HTTP ${firstStatus}, trying next fallback CDN.`);
       } catch (err) {
-        // 网络异常时也尝试 TV 请求头
         try {
-          const tvRes = await this.fetchAudioCandidate(url, tvHeaders);
+          const tvRes = await this.fetchAudioCandidate(url, tvHeaders, method);
           if (tvRes.status === 200 || tvRes.status === 206) {
             return {
               status: tvRes.status,
               headers: extractResponseHeaders(tvRes),
-              body: tvRes.body
+              body: method === "HEAD" ? null : tvRes.body
             };
           }
           lastStatus = tvRes.status;
@@ -752,6 +1022,7 @@ export class BilibiliApiClient {
         } catch {
           // ignore
         }
+        failedHosts.add(host);
         this.logger.warn(`Bilibili audio stream URL [${i + 1}/${urls.length}] failed: ${err instanceof Error ? err.message : String(err)}, trying next CDN.`);
         lastError = err;
       }
@@ -764,12 +1035,17 @@ export class BilibiliApiClient {
     throw lastError || new Error("Failed to connect to all Bilibili audio stream CDNs");
   }
 
-  private async fetchAudioCandidate(url: string, headers: Record<string, string>): Promise<Response> {
+  private async fetchAudioCandidate(
+    url: string,
+    headers: Record<string, string>,
+    method: "GET" | "HEAD" = "GET",
+    timeoutMs = UPSTREAM_HEADER_TIMEOUT_MS
+  ): Promise<Response> {
     return upstreamGate.run(() =>
       fetchProviderUrl(
         new URL(url),
-        { headers },
-        UPSTREAM_HEADER_TIMEOUT_MS,
+        { method, headers },
+        timeoutMs,
         isAllowedBilibiliAudioHost,
         { maxRedirects: 3, allowNonStandardPorts: true, allowSyntheticDns: true }
       )

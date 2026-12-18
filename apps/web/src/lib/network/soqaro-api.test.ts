@@ -3,6 +3,7 @@ import {
   applyAudioSource,
   extractApiErrorMessage,
   hasPlayableTrackSource,
+  parseBilibiliTrackRef,
   resolveTrackDirectPlaybackSource,
   soqaroApi
 } from "./soqaro-api";
@@ -101,12 +102,67 @@ describe("soqaro-api helpers", () => {
       useCredentials: false
     });
 
-    const bilibiliSource = await resolveTrackDirectPlaybackSource({
-      sourceType: "bilibili",
-      sourceRef: { provider: "bilibili", trackId: "BV1xx411c7mD:12345" }
-    });
+    const bilibiliSource = await resolveTrackDirectPlaybackSource(
+      {
+        sourceType: "bilibili",
+        sourceRef: { provider: "bilibili", trackId: "BV1xx411c7mD:12345" }
+      },
+      "high"
+    );
     expect(bilibiliSource?.useCredentials).toBe(true);
-    expect(bilibiliSource?.url).toContain("/v1/providers/bilibili/tracks/BV1xx411c7mD%3A12345/audio");
+    expect(bilibiliSource?.url).toContain(
+      "/v1/providers/bilibili/tracks/BV1xx411c7mD%3A12345/audio?quality=high"
+    );
+    expect(parseBilibiliTrackRef("BV1xx411c7mD:12345")).toEqual({
+      bvid: "BV1xx411c7mD",
+      cid: 12345
+    });
+    expect(parseBilibiliTrackRef("BV1xx411c7mD")).toEqual({
+      bvid: "BV1xx411c7mD"
+    });
+  });
+
+  it("uses Tauri desktop loopback Bilibili proxy when running in Tauri runtime", async () => {
+    const invoke = vi.fn().mockResolvedValue({
+      streamUrl: "http://127.0.0.1:45678/bilibili/stream/token123",
+      audioId: 30280,
+      mimeType: "audio/mp4",
+      muxedPreview: false,
+      cid: 12345
+    });
+    const globalWithWindow = globalThis as unknown as {
+      window?: Record<string, unknown>;
+    };
+    const previousWindow = globalWithWindow.window;
+    globalWithWindow.window = {
+      __TAURI__: { core: { invoke } }
+    };
+
+    try {
+      const source = await resolveTrackDirectPlaybackSource(
+        {
+          sourceType: "bilibili",
+          sourceRef: { provider: "bilibili", trackId: "BV1xx411c7mD:12345" }
+        },
+        "exhigh"
+      );
+      expect(invoke).toHaveBeenCalledWith("prepare_bilibili_audio", {
+        bvid: "BV1xx411c7mD",
+        cid: 12345,
+        quality: "exhigh"
+      });
+      expect(source).toEqual({
+        url: "http://127.0.0.1:45678/bilibili/stream/token123",
+        useCredentials: false,
+        mimeType: "audio/mp4"
+      });
+    } finally {
+      if (previousWindow === undefined) {
+        delete globalWithWindow.window;
+      } else {
+        globalWithWindow.window = previousWindow;
+      }
+    }
   });
 
   it("configures or clears crossOrigin on the audio element based on useCredentials", () => {

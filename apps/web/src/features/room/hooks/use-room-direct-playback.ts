@@ -129,6 +129,9 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
   onTrackEndedRef.current = onTrackEnded;
   const lastEndedKeyRef = useRef<string | null>(null);
   const playAttemptIdRef = useRef(0);
+  const autoRecoveryAttemptsRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
+  const preferredQualityRef = useRef(preferredQuality);
+  preferredQualityRef.current = preferredQuality;
 
   const retryPlayback = useCallback(() => {
     setStreamError(null);
@@ -356,6 +359,21 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       if (!activeRef.current) return;
       const track = currentTrackRef.current;
       if (!track || !audio.getAttribute("src")) return;
+
+      // Bilibili CDN edges / loopback proxy tokens can expire mid-playback or after long pause;
+      // automatically re-resolve and reconnect once before surfacing a stream error.
+      if (track.sourceType === "bilibili") {
+        const snap = playbackRef.current;
+        const recoveryKey = `${track.id}|${snap?.mediaEpoch ?? 0}|${preferredQualityRef.current}`;
+        const prev = autoRecoveryAttemptsRef.current;
+        const attemptCount = prev.key === recoveryKey ? prev.count : 0;
+        if (attemptCount < 1) {
+          autoRecoveryAttemptsRef.current = { key: recoveryKey, count: attemptCount + 1 };
+          retryPlayback();
+          return;
+        }
+      }
+
       const loginProvider = isRoomLoginProvider(track.sourceType) ? track.sourceType : null;
       setStreamError({
         provider: loginProvider,
@@ -389,7 +407,7 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       audio.removeEventListener("error", handleError);
       audio.removeEventListener("ended", handleEnded);
     };
-  }, [active, audioRef, syncElementToPlayback]);
+  }, [active, audioRef, retryPlayback, syncElementToPlayback]);
 
   // Periodic drift correction while playing.
   useEffect(() => {

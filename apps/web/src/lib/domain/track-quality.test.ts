@@ -5,12 +5,24 @@ import {
 } from "./track-quality";
 
 describe("track-quality", () => {
-  it("only allows audio quality adjustment for NetEase, QQ Music, or idle player", () => {
+  it("allows audio quality adjustment for NetEase, QQ Music, Bilibili, or idle player", () => {
     expect(canAdjustAudioQualityForTrack(null)).toBe(true);
     expect(canAdjustAudioQualityForTrack({ sourceType: "netease", sourceRef: { provider: "netease", trackId: "123" } })).toBe(true);
     expect(canAdjustAudioQualityForTrack({ sourceType: "qqmusic", sourceRef: { provider: "qqmusic", trackId: "abc" } })).toBe(true);
-    expect(canAdjustAudioQualityForTrack({ sourceType: "bilibili", sourceRef: { provider: "bilibili", trackId: "BV1" } })).toBe(false);
+    expect(canAdjustAudioQualityForTrack({ sourceType: "bilibili", sourceRef: { provider: "bilibili", trackId: "BV1" } })).toBe(true);
     expect(canAdjustAudioQualityForTrack({ sourceType: "alist", sourceRef: { provider: "alist", trackId: "/a.flac" } })).toBe(false);
+    expect(resolveTrackQualityDisplay({ sourceType: "bilibili", quality: "exhigh" })).toEqual({
+      label: "192k",
+      tier: "standard"
+    });
+    expect(resolveTrackQualityDisplay({ sourceType: "bilibili", quality: "high" })).toEqual({
+      label: "132k",
+      tier: "standard"
+    });
+    expect(resolveTrackQualityDisplay({ sourceType: "bilibili", quality: "standard" })).toEqual({
+      label: "64k",
+      tier: "standard"
+    });
   });
 
   it("formats lossless, Hi-Res, bitrate, and fallback size-derived track quality labels", () => {

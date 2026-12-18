@@ -35,8 +35,16 @@ const QUALITY_SHORT_LABELS: Record<AudioQualityPreference, TrackQualityDisplay> 
   standard: { label: "128k", tier: "standard" }
 };
 
+const BILIBILI_QUALITY_SHORT_LABELS: Record<AudioQualityPreference, TrackQualityDisplay> = {
+  hires: { label: "192k", tier: "standard" },
+  lossless: { label: "192k", tier: "standard" },
+  exhigh: { label: "192k", tier: "standard" },
+  high: { label: "132k", tier: "standard" },
+  standard: { label: "64k", tier: "standard" }
+};
+
 export function isQualityAdjustableProvider(provider: string | null | undefined): boolean {
-  return provider === "netease" || provider === "qqmusic";
+  return provider === "netease" || provider === "qqmusic" || provider === "bilibili";
 }
 
 export function resolveTrackProvider(
@@ -117,6 +125,9 @@ export function resolveTrackQualityDisplay(
     rawQuality === "high" ||
     rawQuality === "standard"
   ) {
+    if (resolveTrackProvider(track) === "bilibili") {
+      return BILIBILI_QUALITY_SHORT_LABELS[rawQuality];
+    }
     return QUALITY_SHORT_LABELS[rawQuality];
   }
 

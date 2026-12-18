@@ -34,6 +34,7 @@ function createResponse() {
     headers[name.toLowerCase()] = Array.isArray(value) ? value.join(",") : String(value);
     return res;
   }) as never;
+  res.end = jest.fn(() => res) as never;
   return { res, headers };
 }
 
@@ -138,6 +139,46 @@ describe("BilibiliController", () => {
     expect(headers["access-control-allow-origin"]).toBeUndefined();
     expect(headers["x-content-type-options"]).toBe("nosniff");
     expect(headers["content-type"]).toBe("audio/mp4");
+  });
+
+  it("normalizes application/octet-stream to audio/mp4 and supports HEAD + If-Range/ETag passthrough", async () => {
+    const pipeSpy = jest.spyOn(providerStream, "pipeWebStreamToResponse").mockResolvedValue(undefined);
+    const { controller, service } = createController();
+    (service.openAudioStream as jest.Mock).mockResolvedValueOnce({
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": "4096",
+        etag: '"abc123"',
+        "last-modified": "Wed, 21 Oct 2025 07:28:00 GMT"
+      },
+      body: null
+    });
+    const { res, headers } = createResponse();
+
+    await controller.headAudioStream(
+      "BV1xx411c7mD",
+      { quality: "high" },
+      "valid-token",
+      undefined,
+      '"abc123"',
+      createRequest(),
+      res
+    );
+
+    expect(service.openAudioStream).toHaveBeenCalledWith(
+      "BV1xx411c7mD",
+      undefined,
+      "high",
+      undefined,
+      { method: "HEAD", ifRange: '"abc123"' }
+    );
+    expect(headers["content-type"]).toBe("audio/mp4");
+    expect(headers["content-length"]).toBe("4096");
+    expect(headers.etag).toBe('"abc123"');
+    expect(headers["last-modified"]).toBe("Wed, 21 Oct 2025 07:28:00 GMT");
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(pipeSpy).not.toHaveBeenCalled();
   });
 
   it("tags upstream audio stream failures with BILIBILI_UNAVAILABLE and preserves 404s", async () => {

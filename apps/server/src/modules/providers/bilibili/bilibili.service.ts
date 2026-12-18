@@ -2,7 +2,15 @@ import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common"
 import { createApiErrorResponse, errorCodes, type BilibiliSearchResponse, type BilibiliTrackCandidate, type BilibiliVideoDetail, type ProviderLyrics } from "@soqaro/shared";
 import { NeteaseApiClient } from "../netease/netease-api.client";
 import { QqMusicApiClient } from "../qqmusic/qqmusic-api.client";
-import { BilibiliApiClient, sortBilibiliAudioUrls } from "./bilibili-api.client";
+import {
+  BilibiliApiClient,
+  extractBilibiliAudioTier,
+  extractDashStreamUrls,
+  extractDurlStreamUrls,
+  getBilibiliAacCandidateIds,
+  type BilibiliDashAudioStream,
+  type BilibiliRequestedQuality
+} from "./bilibili-api.client";
 import { selectBestSubtitle, convertBilibiliSubtitlesToLrc, isValidLyricSubtitle } from "./bilibili-subtitle";
 import { cleanBilibiliTitle } from "./bilibili-title-cleaner";
 import { CrossPlatformLyricMatcher } from "./bilibili-lyric-matcher";
@@ -20,6 +28,28 @@ export function extractBilibiliMediaId(input: string): string {
   if (numMatch) return numMatch[0];
 
   return "";
+}
+
+/**
+ * Selects browser-playable AAC streams (30280 / 30232 / 30216) in preference order
+ * matching Jmiao11/bili-music's quality policy, ignoring non-AAC / unknown track IDs.
+ */
+export function selectBilibiliAacAudioStreams(
+  audioStreams: readonly BilibiliDashAudioStream[],
+  quality?: BilibiliRequestedQuality
+): { primaryAudioId: number | null; orderedStreams: BilibiliDashAudioStream[] } {
+  const orderedIds = getBilibiliAacCandidateIds(quality);
+  const orderedStreams: BilibiliDashAudioStream[] = [];
+  for (const targetId of orderedIds) {
+    const matched = audioStreams.find((stream) => stream.id === targetId);
+    if (matched) {
+      orderedStreams.push(matched);
+    }
+  }
+  return {
+    primaryAudioId: orderedStreams[0]?.id ?? null,
+    orderedStreams
+  };
 }
 
 @Injectable()
@@ -148,7 +178,14 @@ export class BilibiliService {
 
   private readonly audioStreamCache = new Map<
     string,
-    { candidateUrls: string[]; mimeType: string; fileType: string; expiresAt: number }
+    {
+      candidateUrls: string[];
+      mimeType: string;
+      fileType: string;
+      audioId: number | null;
+      muxedPreview: boolean;
+      expiresAt: number;
+    }
   >();
 
   /** 写入前顺手淘汰过期项,缓存只增不减的历史问题在此收口。 */
@@ -159,11 +196,19 @@ export class BilibiliService {
     }
   }
 
-  private async getResolvedAudioCandidates(bvid: string, cid?: number): Promise<{
+  private async getResolvedAudioCandidates(
+    bvid: string,
+    cid?: number,
+    quality?: BilibiliRequestedQuality,
+    options?: { probeDash?: boolean }
+  ): Promise<{
     candidateUrls: string[];
     mimeType: string;
     fileType: string;
+    audioId: number | null;
+    muxedPreview: boolean;
     cid: number;
+    cacheKey: string;
     fromCache: boolean;
   }> {
     const now = Date.now();
@@ -175,7 +220,8 @@ export class BilibiliService {
     }
     const resolvedCid = cid ?? viewData?.pages?.[0]?.cid ?? (await this.resolveFirstCid(bvid));
     const targetAid = viewData?.aid ? Number(viewData.aid) : undefined;
-    const cacheKey = `${bvid}:${resolvedCid}`;
+    const tier = extractBilibiliAudioTier(quality);
+    const cacheKey = `${bvid}:${resolvedCid}:${tier}`;
 
     const cached = this.audioStreamCache.get(cacheKey);
     if (cached && cached.expiresAt > now && cached.candidateUrls.length > 0) {
@@ -183,12 +229,15 @@ export class BilibiliService {
         candidateUrls: cached.candidateUrls,
         mimeType: cached.mimeType,
         fileType: cached.fileType,
+        audioId: cached.audioId,
+        muxedPreview: cached.muxedPreview,
         cid: resolvedCid,
+        cacheKey,
         fromCache: true
       };
     }
 
-    // 1. 优先获取 Web PlayUrl（音质最高、纯音频 DASH 体积仅 3~5MB）
+    // 1. 优先获取 Web PlayUrl，并严格按 AAC 三档（30280 / 30232 / 30216）选轨
     let playData = null;
     try {
       playData = await this.client.getPlayUrl(bvid, resolvedCid, targetAid);
@@ -198,69 +247,104 @@ export class BilibiliService {
 
     const audioStreams = playData?.dash?.audio ?? [];
     if (audioStreams.length > 0) {
-      const sortedStreams = [...audioStreams].sort((a, b) => b.bandwidth - a.bandwidth);
+      const { primaryAudioId, orderedStreams } = selectBilibiliAacAudioStreams(audioStreams, quality);
       const seenUrls = new Set<string>();
       const candidateUrls: string[] = [];
-      for (const stream of sortedStreams) {
-        const urls = sortBilibiliAudioUrls(stream.baseUrl, stream.backupUrl).map((url) =>
-          url.replace(/^http:\/\//i, "https://")
-        );
-        for (const url of urls) {
+      for (const stream of orderedStreams) {
+        for (const url of extractDashStreamUrls(stream)) {
           if (!seenUrls.has(url)) {
             seenUrls.add(url);
             candidateUrls.push(url);
           }
         }
       }
+
       if (candidateUrls.length > 0) {
+        let finalCandidates = candidateUrls;
+        if (options?.probeDash && typeof this.client.probeAudioCandidates === "function") {
+          const probed = await this.client.probeAudioCandidates(candidateUrls, {
+            requireMp4Ftyp: false
+          });
+          if (probed && probed.length > 0) {
+            finalCandidates = probed;
+          }
+        }
+
         const result = {
-          candidateUrls,
+          candidateUrls: finalCandidates,
           mimeType: "audio/mp4",
           fileType: "m4a",
+          audioId: primaryAudioId,
+          muxedPreview: false,
           expiresAt: now + 30 * 60 * 1000 // 缓存 30 分钟
         };
         this.pruneAudioStreamCache(now);
         this.audioStreamCache.set(cacheKey, result);
         return {
-          candidateUrls,
+          candidateUrls: result.candidateUrls,
           mimeType: result.mimeType,
           fileType: result.fileType,
+          audioId: result.audioId,
+          muxedPreview: result.muxedPreview,
           cid: resolvedCid,
+          cacheKey,
           fromCache: false
         };
       }
     }
 
-    // 2. 只有在缺失 DASH 音频流时（如极老视频投稿），才尝试 Web durl 或 TV 端 durl 兜底
-    let fallbackUrl: string | undefined = playData?.durl?.[0]?.url;
-    if (!fallbackUrl && targetAid) {
+    // 2. 缺失 DASH AAC 音频流时（如新投稿或老视频），尝试 Web durl 或 TV 端 durl 兜底，
+    //    并校验 MP4 ftyp 魔数拒绝浏览器无法解码的 FLV 容器（对照 bili-music）。
+    let durlStream = playData?.durl?.[0];
+    if (!durlStream && targetAid) {
       try {
         const tvData = await this.client.getTvPlayUrl(targetAid, resolvedCid);
-        fallbackUrl = tvData?.durl?.[0]?.url;
+        durlStream = tvData?.durl?.[0];
       } catch (err) {
         this.logger.warn(`Failed to fetch TV PlayUrl fallback for ${bvid}:${resolvedCid}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
-    if (fallbackUrl) {
-      if (fallbackUrl.startsWith("http://")) {
-        fallbackUrl = fallbackUrl.replace(/^http:\/\//i, "https://");
+    if (durlStream) {
+      const durlCandidates = extractDurlStreamUrls(durlStream);
+      let validatedDurl = durlCandidates;
+      if (durlCandidates.length > 0 && typeof this.client.probeAudioCandidates === "function") {
+        const probed = await this.client.probeAudioCandidates(durlCandidates, {
+          requireMp4Ftyp: true
+        });
+        if (!probed || probed.length === 0) {
+          throw new NotFoundException(
+            createApiErrorResponse(
+              errorCodes.bilibiliTrackNotFound,
+              `B 站兜底流不是浏览器可播的 MP4 容器: ${bvid} (cid: ${resolvedCid})`
+            )
+          );
+        }
+        validatedDurl = probed;
       }
-      const result = {
-        candidateUrls: [fallbackUrl],
-        mimeType: "video/mp4",
-        fileType: "mp4",
-        expiresAt: now + 15 * 60 * 1000 // 兜底缓存 15 分钟
-      };
-      this.pruneAudioStreamCache(now);
+
+      if (validatedDurl.length > 0) {
+        const result = {
+          candidateUrls: validatedDurl,
+          mimeType: "video/mp4",
+          fileType: "mp4",
+          audioId: null,
+          muxedPreview: true,
+          expiresAt: now + 15 * 60 * 1000 // 兜底缓存 15 分钟
+        };
+        this.pruneAudioStreamCache(now);
         this.audioStreamCache.set(cacheKey, result);
-      return {
-        candidateUrls: [fallbackUrl],
-        mimeType: result.mimeType,
-        fileType: result.fileType,
-        cid: resolvedCid,
-        fromCache: false
-      };
+        return {
+          candidateUrls: result.candidateUrls,
+          mimeType: result.mimeType,
+          fileType: result.fileType,
+          audioId: result.audioId,
+          muxedPreview: result.muxedPreview,
+          cid: resolvedCid,
+          cacheKey,
+          fromCache: false
+        };
+      }
     }
 
     throw new NotFoundException(
@@ -274,7 +358,7 @@ export class BilibiliService {
   async resolveAudio(
     bvid: string,
     cid?: number,
-    _quality?: "standard" | "high" | "exhigh"
+    quality?: BilibiliRequestedQuality
   ): Promise<{
     url: string;
     urls: string[];
@@ -282,8 +366,11 @@ export class BilibiliService {
     fileType: string;
     bvid: string;
     cid: number;
+    audioId: number | null;
+    muxedPreview: boolean;
   }> {
-    const { candidateUrls, mimeType, fileType, cid: resolvedCid } = await this.getResolvedAudioCandidates(bvid, cid);
+    const { candidateUrls, mimeType, fileType, audioId, muxedPreview, cid: resolvedCid } =
+      await this.getResolvedAudioCandidates(bvid, cid, quality, { probeDash: true });
     const primaryUrl = candidateUrls[0] || "";
     if (!primaryUrl) {
       throw new NotFoundException(
@@ -297,27 +384,37 @@ export class BilibiliService {
       mimeType,
       fileType,
       bvid,
-      cid: resolvedCid
+      cid: resolvedCid,
+      audioId,
+      muxedPreview
     };
   }
 
   async openAudioStream(
     bvid: string,
     cid?: number,
-    _quality?: "standard" | "high" | "exhigh",
-    range?: string
+    quality?: BilibiliRequestedQuality,
+    range?: string,
+    options?: { method?: "GET" | "HEAD"; ifRange?: string }
   ) {
-    const resolved = await this.getResolvedAudioCandidates(bvid, cid);
+    const resolved = await this.getResolvedAudioCandidates(bvid, cid, quality, { probeDash: false });
+    const streamOptions = options ? { method: options.method, ifRange: options.ifRange } : undefined;
     try {
-      return await this.client.fetchAudioStream(resolved.candidateUrls, range);
+      return streamOptions
+        ? await this.client.fetchAudioStream(resolved.candidateUrls, range, streamOptions)
+        : await this.client.fetchAudioStream(resolved.candidateUrls, range);
     } catch (error) {
       if (!resolved.fromCache) {
         throw error;
       }
       // Cached Bilibili CDN signatures/hosts can expire before the 30m TTL; evict and re-resolve once.
-      this.audioStreamCache.delete(`${bvid}:${resolved.cid}`);
-      const refreshed = await this.getResolvedAudioCandidates(bvid, resolved.cid);
-      return this.client.fetchAudioStream(refreshed.candidateUrls, range);
+      this.audioStreamCache.delete(resolved.cacheKey);
+      const refreshed = await this.getResolvedAudioCandidates(bvid, resolved.cid, quality, {
+        probeDash: false
+      });
+      return streamOptions
+        ? this.client.fetchAudioStream(refreshed.candidateUrls, range, streamOptions)
+        : this.client.fetchAudioStream(refreshed.candidateUrls, range);
     }
   }
 
@@ -326,7 +423,6 @@ export class BilibiliService {
     const providerTrackId = `${bvid}:${resolvedCid}`;
 
     // 1. 优先尝试标题降噪与专业音乐平台（网易云 / QQ 音乐）匹配
-    // 专业音乐平台拥有经过校对的专业歌词、逐字歌词 (YRC) 以及译文，信噪比远高于视频口播字幕
     try {
       const videoDetail = await this.getVideoDetail(bvid);
       const targetPage = videoDetail.pages.find((p) => p.cid === resolvedCid) ?? videoDetail.pages[0];

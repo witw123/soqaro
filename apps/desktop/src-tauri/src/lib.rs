@@ -1,7 +1,12 @@
+mod bilibili_playurl;
+mod bilibili_proxy;
+mod bilibili_wbi;
 mod cache_cleanup;
 mod system_media;
 mod native_downloader;
 mod url_guard;
+
+use std::sync::Arc;
 
 use tauri::{
     command,
@@ -236,6 +241,25 @@ async fn download_direct_native(
     native_downloader::download_direct_native(url, headers, concurrent_parts).await
 }
 
+struct BilibiliRuntimeSlot(Option<Arc<bilibili_playurl::BilibiliPlaybackRuntime>>);
+
+#[command]
+async fn prepare_bilibili_audio(
+    caller: tauri::WebviewWindow,
+    runtime: tauri::State<'_, BilibiliRuntimeSlot>,
+    bvid: String,
+    cid: Option<u64>,
+    quality: Option<String>,
+) -> Result<bilibili_playurl::PreparedBilibiliAudio, String> {
+    url_guard::validate_trusted_caller(&caller)?;
+    let Some(runtime) = runtime.0.as_ref() else {
+        return Err("Local Bilibili loopback proxy is unavailable".to_owned());
+    };
+    let parsed_quality =
+        bilibili_playurl::BilibiliAudioQuality::from_optional_str(quality.as_deref());
+    runtime.prepare_audio(&bvid, cid, parsed_quality).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -285,9 +309,22 @@ pub fn run() {
             set_ui_zoom,
             focus_main_window,
             open_external_url,
-            download_direct_native
+            download_direct_native,
+            prepare_bilibili_audio
         ])
         .setup(|app| {
+            let bilibili_runtime = bilibili_proxy::BilibiliProxyState::new()
+                .and_then(|proxy_state| {
+                    let port = bilibili_proxy::start_loopback_proxy(proxy_state.clone())?;
+                    bilibili_playurl::BilibiliPlaybackRuntime::new(proxy_state, port).map(Arc::new)
+                })
+                .map_err(|error| {
+                    eprintln!("[bilibili-proxy] failed to initialize loopback proxy: {error}");
+                    error
+                })
+                .ok();
+            app.manage(BilibiliRuntimeSlot(bilibili_runtime));
+
             use tauri_plugin_global_shortcut::GlobalShortcutExt;
             for key in ["MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious", "MediaStop"] {
                 if let Ok(shortcut) = key.parse::<tauri_plugin_global_shortcut::Shortcut>() {

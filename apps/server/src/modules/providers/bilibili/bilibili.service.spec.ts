@@ -166,7 +166,37 @@ describe("BilibiliService and Utilities", () => {
       // 二次调用命中 30 分钟内存缓存，不再重复调用底层接口
       const cachedAudio = await service.resolveAudio("BV1xx", 1001);
       expect(cachedAudio.url).toBe("https://upos-sz-mirrorcos.bilivideo.com/320k.m4a");
+      expect(cachedAudio.audioId).toBe(30280);
+      expect(cachedAudio.muxedPreview).toBe(false);
       expect(mockClient.getPlayUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it("selects AAC tracks according to requested quality and ignores Dolby/Hi-Res unknown IDs", async () => {
+      mockClient.getPlayUrl!.mockResolvedValue({
+        dash: {
+          audio: [
+            { id: 30251, baseUrl: "https://upos-sz-mirrorcos.bilivideo.com/hires.flac", bandwidth: 1200000 },
+            { id: 30250, baseUrl: "https://upos-sz-mirrorcos.bilivideo.com/dolby.ec3", bandwidth: 640000 },
+            { id: 30280, baseUrl: "https://upos-sz-mirrorcos.bilivideo.com/192k.m4s", bandwidth: 192000 },
+            { id: 30232, baseUrl: "https://upos-sz-mirrorcos.bilivideo.com/132k.m4s", bandwidth: 132000 },
+            { id: 30216, baseUrl: "https://upos-sz-mirrorcos.bilivideo.com/64k.m4s", bandwidth: 64000 }
+          ]
+        }
+      });
+
+      const high = await service.resolveAudio("BV1Qual", 1002, "high");
+      expect(high.audioId).toBe(30232);
+      expect(high.url).toBe("https://upos-sz-mirrorcos.bilivideo.com/132k.m4s");
+      expect(high.urls).not.toContain("https://upos-sz-mirrorcos.bilivideo.com/hires.flac");
+      expect(high.urls).not.toContain("https://upos-sz-mirrorcos.bilivideo.com/dolby.ec3");
+
+      const standard = await service.resolveAudio("BV1Qual", 1002, "standard");
+      expect(standard.audioId).toBe(30216);
+      expect(standard.url).toBe("https://upos-sz-mirrorcos.bilivideo.com/64k.m4s");
+
+      const exhigh = await service.resolveAudio("BV1Qual", 1002, "exhigh");
+      expect(exhigh.audioId).toBe(30280);
+      expect(exhigh.url).toBe("https://upos-sz-mirrorcos.bilivideo.com/192k.m4s");
     });
   });
 

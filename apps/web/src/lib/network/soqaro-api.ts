@@ -54,6 +54,7 @@ import type {
   UpdateRoomRequest
 } from "@soqaro/shared";
 import { apiBaseUrl } from "./api-client";
+import { invokeTauri, isTauriRuntime } from "@/lib/desktop/tauri";
 import {
   notifyPlaylistsChanged,
   request,
@@ -638,8 +639,10 @@ export const soqaroApi = {
       `/v1/providers/bilibili/ranking?subType=${encodeURIComponent(subType)}`,
       { signal }
     ),
-  getBilibiliAudioStreamUrl: (trackId: string) =>
-    `${apiBaseUrl}/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio`,
+  getBilibiliAudioStreamUrl: (trackId: string, quality?: ProviderAudioQuality) => {
+    const base = `${apiBaseUrl}/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio`;
+    return quality ? `${base}?quality=${encodeURIComponent(quality)}` : base;
+  },
   resolveBilibiliAudio: (trackId: string, signal?: AbortSignal) =>
     request<{
       url: string;
@@ -648,6 +651,8 @@ export const soqaroApi = {
       fileType: string;
       bvid: string;
       cid: number;
+      audioId?: number | null;
+      muxedPreview?: boolean;
     }>(`/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio-url`, { signal }),
   testAlistConnection: (config: { url: string; mountPath: string; token?: string }) =>
     request<AlistTestResponse>("/v1/storage/alist/test", {
@@ -717,6 +722,30 @@ export function hasPlayableTrackSource(
   }
 }
 
+type PreparedDesktopBilibiliAudio = {
+  streamUrl: string;
+  audioId: number | null;
+  mimeType: string;
+  muxedPreview: boolean;
+  cid: number;
+};
+
+export function parseBilibiliTrackRef(trackId: string): { bvid: string; cid?: number } | null {
+  const trimmed = trackId.trim();
+  if (!trimmed) return null;
+  const colonIdx = trimmed.indexOf(":");
+  const bvid = (colonIdx > 0 ? trimmed.slice(0, colonIdx) : trimmed).trim();
+  if (!bvid) return null;
+  if (colonIdx > 0) {
+    const rawCid = trimmed.slice(colonIdx + 1).trim();
+    const parsedCid = /^\d+$/.test(rawCid) ? Number(rawCid) : Number.NaN;
+    if (Number.isSafeInteger(parsedCid) && parsedCid > 0) {
+      return { bvid, cid: parsedCid };
+    }
+  }
+  return { bvid };
+}
+
 export async function resolveTrackDirectPlaybackSource(
   track: Pick<TrackMeta, "sourceType" | "sourceRef"> | null | undefined,
   quality: ProviderAudioQuality = "exhigh",
@@ -744,13 +773,39 @@ export async function resolveTrackDirectPlaybackSource(
         mimeType: resolved.mimeType
       };
     }
-    case "bilibili":
+    case "bilibili": {
+      // On Tauri desktop, resolve & proxy Bilibili audio directly via the local loopback server
+      // (matching Jmiao11/bili-music) so audio traffic bypasses the Soqaro server completely.
+      if (isTauriRuntime()) {
+        const parsedRef = parseBilibiliTrackRef(refId);
+        if (parsedRef) {
+          const prepared = await invokeTauri<PreparedDesktopBilibiliAudio>(
+            "prepare_bilibili_audio",
+            {
+              bvid: parsedRef.bvid,
+              cid: parsedRef.cid ?? null,
+              quality
+            }
+          );
+          if (signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (prepared?.streamUrl) {
+            return {
+              url: prepared.streamUrl,
+              useCredentials: false,
+              mimeType: prepared.mimeType || "audio/mp4"
+            };
+          }
+        }
+      }
       // Browser <audio> cannot attach Bilibili's required Referer header directly.
       return {
-        url: soqaroApi.getBilibiliAudioStreamUrl(refId),
+        url: soqaroApi.getBilibiliAudioStreamUrl(refId, quality),
         useCredentials: true,
         mimeType: "audio/mp4"
       };
+    }
     case "alist": {
       if (/^https?:\/\//i.test(refId)) {
         return {

@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildCachedAudioFileName,
+  classifyLocalRootRelativePath,
+  inferAudioExtensionFromMime,
+  isSupportedAudioFileName,
+  parseAudioFileNameMetadata
+} from "./local-root-storage";
+
+describe("local-root-storage helpers", () => {
+  it("recognizes supported audio file extensions", () => {
+    expect(isSupportedAudioFileName("晴天.mp3")).toBe(true);
+    expect(isSupportedAudioFileName("夜曲.FLAC")).toBe(true);
+    expect(isSupportedAudioFileName("track.m4a")).toBe(true);
+    expect(isSupportedAudioFileName("cover.jpg")).toBe(false);
+    expect(isSupportedAudioFileName("lyrics.lrc")).toBe(false);
+  });
+
+  it("parses artist and title from local audio file names", () => {
+    expect(parseAudioFileNameMetadata("周杰伦 - 晴天 [a1b2c3d4].flac")).toEqual({
+      artist: "周杰伦",
+      title: "晴天"
+    });
+    expect(parseAudioFileNameMetadata("纯音乐 [deadbeef].mp3")).toEqual({
+      artist: "本地歌曲",
+      title: "纯音乐"
+    });
+  });
+
+  it("classifies files inside the root directory into cache, saved, and other", () => {
+    expect(classifyLocalRootRelativePath(".soqaro/cache/audio/bilibili_BV1_exhigh.m4a")).toBe("cache");
+    expect(classifyLocalRootRelativePath(".soqaro/cache/legacy.bin")).toBe("cache");
+    expect(classifyLocalRootRelativePath(".soqaro/library/audio/song.flac")).toBe("saved");
+    expect(classifyLocalRootRelativePath("周杰伦 - 稻香.mp3")).toBe("saved");
+    expect(classifyLocalRootRelativePath("sub/花海.m4a")).toBe("saved");
+    expect(classifyLocalRootRelativePath("notes.txt")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/library/artwork/cover.jpg")).toBe("other");
+    expect(classifyLocalRootRelativePath(".soqaro/cache/artwork/cover.webp")).toBe("other");
+    expect(classifyLocalRootRelativePath(".soqaro/library/lyrics/a.lrc")).toBe("other");
+    expect(classifyLocalRootRelativePath(".soqaro/repository.json")).toBeNull();
+  });
+
+  it("builds sanitized cache file names and infers extensions from mime types", () => {
+    expect(inferAudioExtensionFromMime("audio/mp4; codecs=mp4a.40.2")).toBe("m4a");
+    expect(inferAudioExtensionFromMime("audio/flac")).toBe("flac");
+    expect(inferAudioExtensionFromMime("audio/mpeg")).toBe("mp3");
+    expect(
+      buildCachedAudioFileName("bilibili", "BV1xx411c7mD:12345", "exhigh", "audio/mp4")
+    ).toBe("bilibili_BV1xx411c7mD_12345_exhigh.m4a");
+  });
+});

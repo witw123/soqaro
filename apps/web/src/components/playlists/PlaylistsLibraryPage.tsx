@@ -4,11 +4,12 @@ import { useState } from "react";
 import { FavoriteAlbumsPage } from "@/components/discovery";
 import { ProviderSearchPage } from "@/components/provider-search";
 import { useBackHandler } from "@/lib/desktop/use-back-handler";
-import { RadioIcon, HeartIcon, FolderIcon } from "@/components/icons/DiscoverIcons";
+import { MusicIcon, RadioIcon, HeartIcon, FolderIcon } from "@/components/icons/DiscoverIcons";
 import { PlaylistsWorkspacePage } from "./PlaylistsWorkspacePage";
 import { AlistPlaylistsView } from "./AlistPlaylistsView";
+import { LocalDirectoryTracksView } from "./LocalDirectoryTracksView";
 
-type PlaylistLibraryTab = "network" | "favorites" | "alist";
+type PlaylistLibraryTab = "network" | "favorites" | "local" | "alist";
 
 const tabs: Array<{
   id: PlaylistLibraryTab;
@@ -17,6 +18,7 @@ const tabs: Array<{
 }> = [
   { id: "network", label: "我的歌单", icon: RadioIcon },
   { id: "favorites", label: "我的收藏", icon: HeartIcon },
+  { id: "local", label: "本地目录", icon: MusicIcon },
   { id: "alist", label: "网盘目录", icon: FolderIcon }
 ];
 
@@ -88,6 +90,7 @@ export function PlaylistsLibraryPage() {
             {activeTab === "favorites" ? (
               <FavoriteAlbumsPage embedded fixedHeight={false} showTitle={false} />
             ) : null}
+            {activeTab === "local" ? <LocalDirectoryTracksView /> : null}
             {activeTab === "alist" ? <AlistPlaylistsView /> : null}
           </>
         ) : null}

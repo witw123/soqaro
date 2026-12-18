@@ -22,6 +22,7 @@ export type LocalPlaylistTrackRecord = {
   provider: TrackSourceType;
   providerTrackId: string;
   streamUrl?: string | null;
+  localRelativePath?: string | null;
   createdAt: string;
   updatedAt: string;
 };

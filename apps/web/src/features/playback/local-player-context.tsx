@@ -25,7 +25,8 @@ import {
   getAppSettings,
   updateAppSettings
 } from "@/features/settings/settings-store";
-import { applyAudioSource, type ResolvedTrackAudioSource } from "@/lib/network/soqaro-api";
+import { applyAudioSource } from "@/lib/network/soqaro-api";
+import { cacheDirectStreamToLocalRoot } from "@/features/library/local-root-storage";
 import { fetchProviderLyricsCached } from "./lyrics";
 import {
   buildLocalPlaybackSnapshot,
@@ -36,7 +37,8 @@ import {
   pushPlayedTrackHistory,
   resolveBatchPlaySelection,
   resolveLocalRecordPlaybackSource,
-  toTrackMeta
+  toTrackMeta,
+  type ResolvedLocalAudioSource
 } from "./local-player-track-utils";
 
 type LocalPlayerContextValue = {
@@ -103,6 +105,8 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   const playedHistoryRef = useRef<string[]>([]);
   const playRequestRef = useRef(0);
   const resolveAbortRef = useRef<AbortController | null>(null);
+  const cacheAbortRef = useRef<AbortController | null>(null);
+  const activeObjectUrlRef = useRef<string | null>(null);
   const progressRef = useRef(0);
   const revisionRef = useRef(0);
   const mediaEpochRef = useRef(0);
@@ -169,14 +173,23 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     };
   }, []);
 
+  const revokeActiveObjectUrl = useCallback(() => {
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     const audio = audioRef.current;
     return () => {
       playRequestRef.current += 1;
       resolveAbortRef.current?.abort();
+      cacheAbortRef.current?.abort();
+      revokeActiveObjectUrl();
       audio?.pause();
     };
-  }, []);
+  }, [revokeActiveObjectUrl]);
 
   const isTrackPlayable = useCallback((track: LocalPlaylistTrackRecord) => {
     return isLocalRecordPlayable(track);
@@ -249,7 +262,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
 
       let selectedIndex = normalizedStartIndex;
       let record: LocalPlaylistTrackRecord | undefined;
-      let mediaSource: ResolvedTrackAudioSource | null = null;
+      let mediaSource: ResolvedLocalAudioSource | null = null;
       let lastResolveError: unknown = null;
 
       for (let offset = 0; offset < candidateCount; offset += 1) {
@@ -280,7 +293,12 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         }
       }
 
-      if (requestId !== playRequestRef.current || !activeRef.current) return;
+      if (requestId !== playRequestRef.current || !activeRef.current) {
+        if (mediaSource?.objectUrl) {
+          URL.revokeObjectURL(mediaSource.url);
+        }
+        return;
+      }
       if (!record || !mediaSource) {
         if (options?.throwOnError) {
           if (lastResolveError instanceof Error) {
@@ -292,7 +310,12 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       }
 
       const audio = audioRef.current;
-      if (!audio) return;
+      if (!audio) {
+        if (mediaSource.objectUrl) {
+          URL.revokeObjectURL(mediaSource.url);
+        }
+        return;
+      }
 
       mediaEpochRef.current += 1;
       playbackSequenceKindRef.current = sequenceKind;
@@ -328,14 +351,34 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       setPlayback(createPlaybackSnapshot({ record, status: "paused", positionMs: 0 }));
 
       audio.pause();
+      revokeActiveObjectUrl();
+      if (mediaSource.objectUrl) {
+        activeObjectUrlRef.current = mediaSource.url;
+      }
       audio.volume = Math.max(0, Math.min(1, volume));
       applyAudioSource(audio, mediaSource);
       audio.load();
+
+      cacheAbortRef.current?.abort();
+      if (!mediaSource.cacheHit && !record.localRelativePath) {
+        const cacheController = new AbortController();
+        cacheAbortRef.current = cacheController;
+        void cacheDirectStreamToLocalRoot({
+          provider: record.provider,
+          trackId: record.providerTrackId,
+          quality,
+          url: mediaSource.url,
+          useCredentials: mediaSource.useCredentials,
+          mimeType: mediaSource.mimeType,
+          signal: cacheController.signal
+        });
+      }
 
       // Fetch lyrics lazily in the background when missing.
       const playingRecord = record;
       if (
         !playingRecord.lyrics &&
+        !playingRecord.localRelativePath &&
         (playingRecord.provider === "netease" ||
           playingRecord.provider === "qqmusic" ||
           playingRecord.provider === "bilibili")
@@ -389,7 +432,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
         );
       }
     },
-    [createPlaybackSnapshot, playbackMode, updateQueueRecord, volume]
+    [createPlaybackSnapshot, playbackMode, revokeActiveObjectUrl, updateQueueRecord, volume]
   );
 
   const playTrack = useCallback(
@@ -562,6 +605,8 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
   const clearCurrentPlayback = useCallback(() => {
     playRequestRef.current += 1;
     resolveAbortRef.current?.abort();
+    cacheAbortRef.current?.abort();
+    revokeActiveObjectUrl();
     nextQueueItemIdRef.current = null;
     const audio = audioRef.current;
     audio?.pause();
@@ -579,7 +624,7 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
     setProgressMs(0);
     setSeekDraft(null);
     setAudioDurationMs(0);
-  }, []);
+  }, [revokeActiveObjectUrl]);
 
   const onSeek = useCallback(
     async (positionMs: number) => {

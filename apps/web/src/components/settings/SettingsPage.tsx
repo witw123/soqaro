@@ -10,6 +10,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  HardDrive,
   Info,
   Layout,
   PlayCircle,
@@ -22,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomLayoutEditor } from "./CustomLayoutEditor";
+import { LocalStorageManagementCard } from "./LocalStorageSettingsSection";
 import { AboutSettingsSection } from "./AboutSettingsSection";
 import { SettingRow, SettingsSection } from "./SettingRow";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
@@ -60,6 +62,7 @@ export type SettingsCategoryId =
   | "playback"
   | "appearance"
   | "privacy"
+  | "storage"
   | "about";
 
 interface SettingsCategoryConfig {
@@ -104,6 +107,12 @@ const SETTINGS_CATEGORIES: SettingsCategoryConfig[] = [
     label: "隐私与推荐",
     description: "个性化推荐画像与屏蔽管理",
     icon: (props) => <Shield size={16} {...props} />
+  },
+  {
+    id: "storage",
+    label: "存储管理",
+    description: "本地根目录、缓存占用统计与数据清理",
+    icon: (props) => <HardDrive size={16} {...props} />
   },
   {
     id: "about",
@@ -1101,6 +1110,17 @@ export function SettingsPage() {
         ]
       : []),
 
+    // ---------------- 存储管理 (storage) ----------------
+    {
+      id: "localStorageCard",
+      categoryId: "storage",
+      sectionTitle: "本地根目录与缓存",
+      label: "本地根目录与存储管理",
+      description: "管理本地音频根目录、查看缓存与本地歌曲占用并清理临时文件。",
+      keywords: ["存储", "根目录", "缓存", "曲库", "目录", "磁盘空间", "清理缓存", "扫描目录", "用量", "storage", "cache"],
+      render: () => <LocalStorageManagementCard key="localStorageCard" />
+    },
+
     // ---------------- 关于与账号 (about) ----------------
     {
       id: "aboutSection",
@@ -1169,6 +1189,7 @@ export function SettingsPage() {
       playback: 0,
       appearance: 0,
       privacy: 0,
+      storage: 0,
       about: 0
     };
     for (const item of matchingItems) {
@@ -1445,7 +1466,8 @@ export function SettingsPage() {
           {groupedSections.map((group) => {
             // 特殊卡片自适应渲染
             const isSingleFullCard =
-              group.items.length === 1 && group.items[0].id === "aboutSection";
+              group.items.length === 1 &&
+              (group.items[0].id === "localStorageCard" || group.items[0].id === "aboutSection");
 
             if (isSingleFullCard) {
               return (

@@ -2,6 +2,7 @@ mod bilibili_playurl;
 mod bilibili_proxy;
 mod bilibili_wbi;
 mod cache_cleanup;
+mod local_storage;
 mod system_media;
 mod native_downloader;
 mod url_guard;
@@ -298,6 +299,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
+            local_storage::local_storage,
             system_media_update_meta,
             system_media_update_playback,
             system_media_clear,

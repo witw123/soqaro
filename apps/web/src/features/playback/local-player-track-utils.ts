@@ -13,6 +13,15 @@ import {
   type ResolvedTrackAudioSource
 } from "@/lib/network/soqaro-api";
 import { apiBaseUrl } from "@/lib/network/api-client";
+import {
+  readCachedTrackAudioFile,
+  readLocalRootAudioFile
+} from "@/features/library/local-root-storage";
+
+export type ResolvedLocalAudioSource = ResolvedTrackAudioSource & {
+  objectUrl?: boolean;
+  cacheHit?: boolean;
+};
 
 export const localQueueOwnerId = "personal-queue";
 
@@ -47,6 +56,9 @@ export function toTrackMeta(track: LocalPlaylistTrackRecord): TrackMeta {
 }
 
 export function isLocalRecordPlayable(track: LocalPlaylistTrackRecord): boolean {
+  if (track.localRelativePath?.trim()) {
+    return true;
+  }
   if (track.streamUrl?.trim()) {
     return true;
   }
@@ -63,7 +75,22 @@ export async function resolveLocalRecordPlaybackSource(
   track: LocalPlaylistTrackRecord,
   quality: ProviderAudioQuality,
   signal?: AbortSignal
-): Promise<ResolvedTrackAudioSource | null> {
+): Promise<ResolvedLocalAudioSource | null> {
+  const localPath = track.localRelativePath?.trim();
+  if (localPath) {
+    const file = await readLocalRootAudioFile(localPath);
+    if (!file) {
+      throw new Error("无法读取本地音频文件，请确认已授权本地根目录。");
+    }
+    return {
+      url: URL.createObjectURL(file),
+      useCredentials: false,
+      mimeType: file.type || null,
+      objectUrl: true,
+      cacheHit: true
+    };
+  }
+
   const explicitUrl = track.streamUrl?.trim();
   if (explicitUrl) {
     if (explicitUrl.startsWith("/v1/")) {
@@ -78,6 +105,22 @@ export async function resolveLocalRecordPlaybackSource(
       useCredentials: isApiProxy
     };
   }
+
+  const cachedFile = await readCachedTrackAudioFile(
+    track.provider,
+    track.providerTrackId,
+    quality
+  ).catch(() => null);
+  if (cachedFile) {
+    return {
+      url: URL.createObjectURL(cachedFile),
+      useCredentials: false,
+      mimeType: cachedFile.type || null,
+      objectUrl: true,
+      cacheHit: true
+    };
+  }
+
   return resolveTrackDirectPlaybackSource(
     {
       sourceType: track.provider,

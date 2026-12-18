@@ -6,3 +6,4 @@ export * from "./PlaylistDetailView";
 export * from "./PlaylistsWorkspacePage";
 export * from "./PlaylistsLibraryPage";
 export * from "./AlistPlaylistsView";
+export * from "./LocalDirectoryTracksView";

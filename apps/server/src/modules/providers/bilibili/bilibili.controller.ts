@@ -12,8 +12,7 @@ import {
   Post,
   Query,
   Req,
-  Res,
-  UnauthorizedException
+  Res
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { createApiErrorResponse, errorCodes } from "@soqaro/shared";
@@ -74,14 +73,12 @@ export class BilibiliController {
     @Body() body: Record<string, unknown>,
     @Query() query: Record<string, unknown>
   ) {
-    const userId = await this.requireUser(token);
-    await this.abuseProtection?.enforce(
+    await this.enforcePublicRateLimit(
       "bilibili:favorites:import",
-      [
-        { name: "ip", value: resolveClientIp(request) },
-        { name: "user", value: userId }
-      ],
-      { limit: 20, windowMs: 5 * 60 * 1000 }
+      request,
+      token,
+      20,
+      5 * 60 * 1000
     );
     const payload = parseRequestBody(bilibiliImportFavoriteBodySchema, body);
     const pagination = parseRequestBody(bilibiliImportFavoriteQuerySchema, query);
@@ -147,15 +144,7 @@ export class BilibiliController {
     @Headers("x-session-token") token: string | undefined,
     @Req() request: Request
   ) {
-    const userId = await this.requireUser(token);
-    await this.abuseProtection?.enforce(
-      "bilibili:audio-url",
-      [
-        { name: "ip", value: resolveClientIp(request) },
-        { name: "user", value: userId }
-      ],
-      { limit: 90, windowMs: 10 * 60 * 1000 }
-    );
+    await this.enforcePublicRateLimit("bilibili:audio-url", request, token, 90, 10 * 60 * 1000);
     const payload = parseRequestBody(bilibiliResolveAudioQuerySchema, query);
     const { bvid, cid } = this.parseTrackId(trackId, payload.cid?.toString());
     return this.service.resolveAudio(bvid, cid, payload.quality);
@@ -197,15 +186,7 @@ export class BilibiliController {
     res: Response,
     method: "GET" | "HEAD"
   ) {
-    const userId = await this.requireUser(token);
-    await this.abuseProtection?.enforce(
-      "bilibili:audio",
-      [
-        { name: "ip", value: resolveClientIp(req) },
-        { name: "user", value: userId }
-      ],
-      { limit: 90, windowMs: 10 * 60 * 1000 }
-    );
+    await this.enforcePublicRateLimit("bilibili:audio", req, token, 90, 10 * 60 * 1000);
     const payload = parseRequestBody(bilibiliResolveAudioQuerySchema, query);
     const { bvid, cid } = this.parseTrackId(trackId, payload.cid?.toString());
 
@@ -337,14 +318,6 @@ export class BilibiliController {
       return (await this.auth.getAuthSessionByTokenOrThrow(token)).userId;
     } catch {
       return undefined;
-    }
-  }
-
-  private async requireUser(token?: string): Promise<string> {
-    try {
-      return (await this.auth.getAuthSessionByTokenOrThrow(token)).userId;
-    } catch (error) {
-      throw new UnauthorizedException(error instanceof Error ? error.message : "Unauthorized.");
     }
   }
 

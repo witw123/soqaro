@@ -411,9 +411,14 @@ export class QqMusicService {
       tracks
     };
   }
-  async resolveAudio(userId: string, trackId: string, quality: QqMusicQuality) {
+  async resolveAudio(
+    userId: string,
+    trackId: string,
+    quality: QqMusicQuality,
+    clientIp?: string
+  ) {
     this.assertEnabled();
-    this.assertRateLimit(`audio:${userId}`, 120);
+    this.assertRateLimit(`audio:${this.resolveRateLimitSubject(userId, clientIp)}`, 120);
     const source = await this.resolveAudioSource(userId, trackId, quality);
     const mimeType = resolveMime(null, source.url.toString());
     return {

@@ -13,6 +13,7 @@ type RoomThresholdSheetProps = {
   room: RoomDirectoryItem;
   isPending: boolean;
   dialogError: string | null;
+  requiresAuth?: boolean;
   onClose: () => void;
   onConfirm: (password: string) => void;
 };
@@ -42,6 +43,7 @@ export function RoomThresholdSheet({
   room: directoryItem,
   isPending,
   dialogError: initialDialogError,
+  requiresAuth = false,
   onClose,
   onConfirm
 }: RoomThresholdSheetProps) {
@@ -67,7 +69,7 @@ export function RoomThresholdSheet({
   useEffect(() => {
     if (typeof document === "undefined") return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const target = room.hasPassword ? passwordInputRef.current : contentRef.current;
+    const target = !requiresAuth && room.hasPassword ? passwordInputRef.current : contentRef.current;
     target?.focus({ preventScroll: true });
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -89,7 +91,7 @@ export function RoomThresholdSheet({
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, [room.id, room.hasPassword]);
+  }, [requiresAuth, room.id, room.hasPassword]);
 
   const displayedError = localError || initialDialogError;
   const customDescription = room.description?.trim() || "";
@@ -129,6 +131,11 @@ export function RoomThresholdSheet({
   const handleSubmit = (event?: React.FormEvent) => {
     if (event) event.preventDefault();
     if (isPending) return;
+    if (requiresAuth) {
+      setLocalError(null);
+      onConfirm("");
+      return;
+    }
     if (room.hasPassword && !password.trim()) {
       setLocalError("请输入房间密码。");
       return;
@@ -294,7 +301,7 @@ export function RoomThresholdSheet({
         {/* Footer: Optional Password Input + Host Info + Primary CTA */}
         <div aria-hidden="true" className="h-[0.5px] w-full bg-[var(--slate-6)]" />
         <form className="flex flex-col gap-3 px-4 py-3" onSubmit={handleSubmit}>
-          {room.hasPassword ? (
+          {!requiresAuth && room.hasPassword ? (
             <div className="relative flex items-center">
               <Lock
                 aria-hidden="true"
@@ -357,7 +364,13 @@ export function RoomThresholdSheet({
               size="sm"
               type="submit"
             >
-              {isPending ? "进入中…" : room.directoryIsMember ? "回到房间" : "进入房间"}
+              {isPending
+                ? "进入中…"
+                : requiresAuth
+                  ? "登录后进入房间"
+                  : room.directoryIsMember
+                    ? "回到房间"
+                    : "进入房间"}
             </Button>
           </div>
         </form>

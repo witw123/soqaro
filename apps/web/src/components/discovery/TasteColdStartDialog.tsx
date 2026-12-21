@@ -1,9 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ColdStartTasteDimension } from "@soqaro/shared";
+import type { ColdStartTasteDimension, PersonalizationProfileResponse } from "@soqaro/shared";
 import { soqaroApi } from "@/lib/network/soqaro-api";
+import {
+  getLocalStoredProfile,
+  saveLocalStoredProfile
+} from "@/features/personalization/local-personalization-store";
 import { personalizationChangedEvent } from "@/features/personalization/use-personalization-reporter";
+import { useActiveSession } from "@/features/session/use-session-identity";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -44,6 +49,7 @@ export function TasteColdStartDialog({
   onClose: () => void;
   onCompleted?: () => void;
 }) {
+  const activeSession = useActiveSession();
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedArtists, setSelectedArtists] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -63,32 +69,43 @@ export function TasteColdStartDialog({
     dialogOpenRef.current = true;
 
     let cancelled = false;
+    const applyProfile = (profile: PersonalizationProfileResponse | null) => {
+      if (cancelled || userEditedRef.current) return;
+      const effectiveLabels = new Set<string>();
+      for (const group of profile?.tasteGroups ?? []) {
+        for (const tag of group.tags) {
+          effectiveLabels.add(tag.label);
+        }
+      }
+      const preselected: string[] = [];
+      for (const group of TASTE_DIMENSION_GROUPS) {
+        for (const option of group.options) {
+          if (effectiveLabels.has(option.label) && !preselected.includes(option.label)) {
+            preselected.push(option.label);
+          }
+        }
+      }
+      const favoriteArtists = (profile?.topArtists ?? [])
+        .map((artist) => artist.name)
+        .filter((name) => TASTE_POPULAR_ARTISTS.includes(name))
+        .slice(0, TASTE_ARTIST_LIMIT);
+      setSelectedLabels(preselected.slice(0, TASTE_SELECTION_LIMIT));
+      setSelectedArtists(favoriteArtists);
+      if (preselected.length === 0) {
+        setHydrationNotice("还没有生效的偏好标签，选择后保存即可生效。");
+      }
+    };
+
+    if (!activeSession) {
+      applyProfile(getLocalStoredProfile(null));
+      return () => {
+        cancelled = true;
+      };
+    }
+
     void soqaroApi.getPersonalizationProfile()
       .then((profile) => {
-        if (cancelled || userEditedRef.current) return;
-        const effectiveLabels = new Set<string>();
-        for (const group of profile.tasteGroups) {
-          for (const tag of group.tags) {
-            effectiveLabels.add(tag.label);
-          }
-        }
-        const preselected: string[] = [];
-        for (const group of TASTE_DIMENSION_GROUPS) {
-          for (const option of group.options) {
-            if (effectiveLabels.has(option.label) && !preselected.includes(option.label)) {
-              preselected.push(option.label);
-            }
-          }
-        }
-        const favoriteArtists = profile.topArtists
-          .map((artist) => artist.name)
-          .filter((name) => TASTE_POPULAR_ARTISTS.includes(name))
-          .slice(0, TASTE_ARTIST_LIMIT);
-        setSelectedLabels(preselected.slice(0, TASTE_SELECTION_LIMIT));
-        setSelectedArtists(favoriteArtists);
-        if (preselected.length === 0) {
-          setHydrationNotice("还没有生效的偏好标签，选择后保存即可生效。");
-        }
+        applyProfile(profile);
       })
       .catch(() => {
         if (!cancelled) setHydrationNotice("暂时无法读取当前偏好，可以直接勾选新的标签。");
@@ -96,7 +113,7 @@ export function TasteColdStartDialog({
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [activeSession, isOpen]);
 
   if (!isOpen) return null;
 
@@ -133,14 +150,76 @@ export function TasteColdStartDialog({
     if (selectedLabels.length === 0) return;
     setSubmitting(true);
     try {
-      await soqaroApi.bootstrapColdStartProfile({
-        selections: TASTE_DIMENSION_GROUPS.flatMap((group) =>
-          group.options
+      if (!activeSession) {
+        const current = getLocalStoredProfile(null);
+        const nowIso = new Date().toISOString();
+        const grouped = new Map<
+          PersonalizationProfileResponse["tasteGroups"][number]["id"],
+          PersonalizationProfileResponse["tasteGroups"][number]
+        >();
+        for (const group of TASTE_DIMENSION_GROUPS) {
+          const groupId =
+            group.id === "language" || group.id === "region" ? "language-region" : group.id;
+          const groupLabel = groupId === "language-region" ? "语种与地区" : group.label;
+          const matchedTags = group.options
             .filter((option) => selectedLabels.includes(option.label))
-            .map((option) => ({ label: option.label, dimension: group.id }))
-        ),
-        initialArtists: selectedArtists
-      });
+            .map((option) => ({
+              label: option.label,
+              score: 100,
+              confidence: 1,
+              source: "derived-behavior" as const,
+              updatedAt: nowIso
+            }));
+          if (matchedTags.length === 0) continue;
+          const existingGroup = grouped.get(groupId);
+          if (existingGroup) {
+            existingGroup.tags.push(...matchedTags);
+          } else {
+            grouped.set(groupId, {
+              id: groupId,
+              label: groupLabel,
+              tags: matchedTags
+            });
+          }
+        }
+        const tasteGroups = Array.from(grouped.values());
+        const existingArtists = current?.topArtists ?? [];
+        const existingByLower = new Map(existingArtists.map((a) => [a.name.toLowerCase(), a]));
+        for (const name of selectedArtists) {
+          if (!existingByLower.has(name.toLowerCase())) {
+            existingByLower.set(name.toLowerCase(), {
+              name,
+              score: 100,
+              listenedMs: 0,
+              playCount: 0
+            });
+          }
+        }
+        const topArtists = Array.from(existingByLower.values()).slice(0, 20);
+        const nextProfile: PersonalizationProfileResponse = {
+          version: current?.version ?? "1.0",
+          startedAt: current?.startedAt ?? nowIso,
+          totalListenedMs: current?.totalListenedMs ?? 0,
+          totalPlayCount: current?.totalPlayCount ?? 0,
+          trackCount: current?.trackCount ?? 0,
+          artistCount: Math.max(current?.artistCount ?? 0, topArtists.length),
+          tasteGroups,
+          topTracks: current?.topTracks ?? [],
+          topArtists,
+          recentTracks: current?.recentTracks ?? [],
+          sourceDistribution: current?.sourceDistribution ?? []
+        };
+        saveLocalStoredProfile(nextProfile, null);
+      } else {
+        await soqaroApi.bootstrapColdStartProfile({
+          selections: TASTE_DIMENSION_GROUPS.flatMap((group) =>
+            group.options
+              .filter((option) => selectedLabels.includes(option.label))
+              .map((option) => ({ label: option.label, dimension: group.id }))
+          ),
+          initialArtists: selectedArtists
+        });
+      }
       // 发现页与个人页都监听该事件：缓存失效并即刻重新拉取推荐，调整立即生效。
       window.dispatchEvent(new Event(personalizationChangedEvent));
       onCompleted?.();

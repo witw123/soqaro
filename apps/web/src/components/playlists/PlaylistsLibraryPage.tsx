@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FavoriteAlbumsPage } from "@/components/discovery";
 import { ProviderSearchPage } from "@/components/provider-search";
+import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { useBackHandler } from "@/lib/desktop/use-back-handler";
 import { MusicIcon, RadioIcon, HeartIcon, FolderIcon } from "@/components/icons/DiscoverIcons";
 import { PlaylistsWorkspacePage } from "./PlaylistsWorkspacePage";
@@ -23,9 +24,23 @@ const tabs: Array<{
 ];
 
 export function PlaylistsLibraryPage() {
+  const { activeSession, hydrated } = useSessionIdentity({
+    sessionStorageKey: "soqaro-session",
+    initialStatusMessage: ""
+  });
   const [activeTab, setActiveTab] = useState<PlaylistLibraryTab>("network");
+  const userSelectedTabRef = useRef(false);
+  const initializedGuestTabRef = useRef(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [searchKeywords, setSearchKeywords] = useState("");
+
+  useEffect(() => {
+    if (!hydrated || initializedGuestTabRef.current || userSelectedTabRef.current) return;
+    initializedGuestTabRef.current = true;
+    if (!activeSession) {
+      setActiveTab("local");
+    }
+  }, [activeSession, hydrated]);
 
   useBackHandler(
     () => {
@@ -70,7 +85,10 @@ export function PlaylistsLibraryPage() {
                           ? "bg-[var(--slate-4)] text-[var(--slate-12)] font-semibold border-hairline border-[var(--slate-7)]"
                           : "border-hairline border-transparent text-[var(--slate-11)] hover:text-[var(--slate-12)] hover:bg-[var(--slate-3)]"
                       }`}
-                      onClick={() => setActiveTab(id)}
+                      onClick={() => {
+                        userSelectedTabRef.current = true;
+                        setActiveTab(id);
+                      }}
                       role="tab"
                       type="button"
                     >

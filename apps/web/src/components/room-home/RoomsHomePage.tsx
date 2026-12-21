@@ -323,11 +323,6 @@ export function RoomsHomePage({
         handleResumeAwayRoom();
         return;
       }
-      if (!activeSession) {
-        setStatusMessage("进入房间需要先登录账号。");
-        router.push(authEntryHref as Route);
-        return;
-      }
 
       runRoomViewTransition(
         "card-open",
@@ -338,12 +333,14 @@ export function RoomsHomePage({
         {
           roomId: room.room.id,
           onFinished: () => {
-            handlePrewarmRoom(room.room.id);
+            if (activeSession) {
+              handlePrewarmRoom(room.room.id);
+            }
           }
         }
       );
     },
-    [activeSession, authEntryHref, effectiveAwayRoomId, handlePrewarmRoom, handleResumeAwayRoom, router, setStatusMessage]
+    [activeSession, effectiveAwayRoomId, handlePrewarmRoom, handleResumeAwayRoom]
   );
 
   const closeRoomDetails = useCallback(() => {
@@ -569,6 +566,12 @@ export function RoomsHomePage({
           isPending={isPending}
           onClose={closeRoomDetails}
           onConfirm={(password) => {
+            if (!activeSession) {
+              closeRoomDetails();
+              setStatusMessage("进入房间需要先登录账号。");
+              router.push(authEntryHref as Route);
+              return;
+            }
             setDialogError(null);
             startTransition(async () => {
               try {
@@ -578,6 +581,7 @@ export function RoomsHomePage({
               }
             });
           }}
+          requiresAuth={!activeSession}
           room={selectedRoom}
         />
       ) : null}

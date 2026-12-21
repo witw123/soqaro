@@ -72,18 +72,25 @@ export function ProviderAccountsPage() {
             <p className="text-xs text-foreground-muted max-w-sm mb-5 leading-relaxed">
               登录账号后可同步音乐平台歌单、记录听歌画像并在房间中自由互动点歌。
             </p>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => router.push(authEntryHref as Route)}
-                className="inline-flex h-8 items-center px-4 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium shadow-xs transition-colors active:scale-95 cursor-pointer"
+                className="inline-flex h-8 items-center px-4 rounded-lg bg-[var(--blue-9)] hover:bg-[var(--blue-10)] text-white text-xs font-medium transition-colors duration-[250ms] ease-out cursor-pointer"
               >
                 立即登录 / 注册
               </button>
               <button
                 type="button"
+                onClick={() => router.push("/app/settings" as Route)}
+                className="inline-flex h-8 items-center px-3.5 rounded-lg border-[0.5px] border-[var(--slate-6)] bg-[var(--slate-2)] hover:bg-[var(--slate-3)] text-[var(--slate-12)] text-xs font-medium transition-colors duration-[250ms] ease-out cursor-pointer"
+              >
+                设置与偏好
+              </button>
+              <button
+                type="button"
                 onClick={() => router.push("/app" as Route)}
-                className="inline-flex h-8 items-center px-3.5 rounded-lg border border-surface-border bg-surface hover:bg-surface-hover text-foreground text-xs font-medium transition-colors cursor-pointer"
+                className="inline-flex h-8 items-center px-3.5 rounded-lg border-[0.5px] border-[var(--slate-6)] bg-[var(--slate-2)] hover:bg-[var(--slate-3)] text-[var(--slate-11)] hover:text-[var(--slate-12)] text-xs font-medium transition-colors duration-[250ms] ease-out cursor-pointer"
               >
                 返回房间大厅
               </button>

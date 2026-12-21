@@ -394,9 +394,18 @@ export class NeteaseService {
     };
   }
 
-  async resolveAudio(userId: string, trackId: string, quality: NeteaseQuality) {
+  async resolveAudio(
+    userId: string,
+    trackId: string,
+    quality: NeteaseQuality,
+    clientIp?: string
+  ) {
     this.assertEnabled();
-    this.assertRateLimit(`audio:${userId}`, 120, 60_000);
+    this.assertRateLimit(
+      `audio:${this.resolveRateLimitSubject(userId, clientIp)}`,
+      120,
+      60_000
+    );
     const source = await this.resolveAudioSource(userId, trackId, quality);
     const mimeType = resolveAudioMimeType(source.type, source.url.pathname);
     return {

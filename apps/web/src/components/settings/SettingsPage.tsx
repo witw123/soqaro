@@ -134,7 +134,7 @@ interface SettingItemDef {
 
 export function SettingsPage() {
   const router = useRouter();
-  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app/profile" });
+  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app/settings" });
   const { activeSession, hydrated, clearIdentity } = useSessionIdentity({
     sessionStorageKey: "soqaro-session",
     initialStatusMessage: ""
@@ -190,10 +190,6 @@ export function SettingsPage() {
   }, [refreshPermissions]);
 
   useEffect(() => {
-    if (hydrated && !activeSession) router.replace(authEntryHref as Route);
-  }, [activeSession, authEntryHref, hydrated, router]);
-
-  useEffect(() => {
     if (isCustomLayoutEditorOpen) {
       document.documentElement.dataset.customLayoutEditorOpen = "true";
     } else {
@@ -228,13 +224,17 @@ export function SettingsPage() {
   const resetListeningProfile = useCallback(() => {
     setConfirmAction({
       title: "重置听歌画像",
-      description: "确定要重置听歌画像吗？此操作会清除当前账号的聆听记录和画像统计。",
+      description: activeSession
+        ? "确定要重置听歌画像吗？此操作会清除当前账号的聆听记录和画像统计。"
+        : "确定要重置本地听歌偏好吗？此操作会清除当前浏览器的本地画像记录。",
       confirmLabel: "确认重置",
       destructive: true,
       onConfirm: async () => {
         try {
-          await soqaroApi.clearPersonalizationProfile();
-          clearLocalStoredProfile(activeSession?.userId);
+          if (activeSession) {
+            await soqaroApi.clearPersonalizationProfile();
+          }
+          clearLocalStoredProfile(activeSession?.userId ?? null);
           setStatusMessage("已重置听歌画像");
           void queryClient.invalidateQueries({ queryKey: ["personalization"] });
           window.dispatchEvent(new Event(personalizationChangedEvent));
@@ -245,7 +245,7 @@ export function SettingsPage() {
         }
       }
     });
-  }, [activeSession?.userId, queryClient]);
+  }, [activeSession, queryClient]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -1131,28 +1131,53 @@ export function SettingsPage() {
       keywords: ["关于", "版本", "更新", "检测更新", "更新日志", "平台", "开源", "github", "about", "version", "update"],
       render: () => <AboutSettingsSection key="aboutSection" />
     },
-    {
-      id: "logout",
-      categoryId: "about",
-      sectionTitle: "账号与会话",
-      label: "退出登录",
-      description: "退出当前账号并返回登录页面。",
-      keywords: ["退出登录", "退出", "登出", "注销", "账号", "切换账号", "logout", "sign out"],
-      render: () => (
-        <SettingRow key="logout" label="退出登录" description="退出当前账号并返回登录页面。">
-          <Button
-            data-testid="settings-logout-button"
-            onClick={() => void handleLogout()}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            退出登录
-          </Button>
-        </SettingRow>
-      )
-    }
+    activeSession
+      ? {
+          id: "logout",
+          categoryId: "about",
+          sectionTitle: "账号与会话",
+          label: "退出登录",
+          description: "退出当前账号并返回登录页面。",
+          keywords: ["退出登录", "退出", "登出", "注销", "账号", "切换账号", "logout", "sign out"],
+          render: () => (
+            <SettingRow key="logout" label="退出登录" description="退出当前账号并返回登录页面。">
+              <Button
+                data-testid="settings-logout-button"
+                onClick={() => void handleLogout()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                退出登录
+              </Button>
+            </SettingRow>
+          )
+        }
+      : {
+          id: "login",
+          categoryId: "about",
+          sectionTitle: "账号与会话",
+          label: "登录账号",
+          description: "登录以同步歌单、收藏并加入多人房间。",
+          keywords: ["登录", "注册", "账号", "会话", "login", "sign in"],
+          render: () => (
+            <SettingRow key="login" label="登录账号" description="登录以同步歌单、收藏并加入多人房间。">
+              <Button
+                data-testid="settings-login-button"
+                onClick={() => router.push(authEntryHref as Route)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                登录 / 注册
+              </Button>
+            </SettingRow>
+          )
+        }
   ], [
+    activeSession,
+    authEntryHref,
+    router,
     settings,
     customLayoutEnabled,
     notificationPermission,
@@ -1237,7 +1262,7 @@ export function SettingsPage() {
 
   const activeCategoryMeta = SETTINGS_CATEGORIES.find((c) => c.id === activeCategory);
 
-  if (!hydrated || !activeSession) {
+  if (!hydrated) {
     return <div className="min-h-[calc(100*var(--app-dvh))] bg-background" />;
   }
 

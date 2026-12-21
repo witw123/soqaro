@@ -93,4 +93,38 @@ describe("QQ Music artwork and controller protections", () => {
     await expect(controller.qrStatus("not-a-uuid", "valid")).rejects.toThrow(HttpException);
     await expect(controller.relatedPlaylists("bad/../id", "valid")).rejects.toThrow(HttpException);
   });
+
+  it("allows anonymous audio-url resolution with client IP forwarding", async () => {
+    const service = {
+      resolveAudio: jest.fn().mockResolvedValue({
+        provider: "qqmusic",
+        providerTrackId: "001abc123",
+        url: "https://ws.stream.qqmusic.qq.com/song.mp3",
+        mimeType: "audio/mpeg",
+        fileType: "mp3"
+      })
+    } as unknown as QqMusicService;
+    const auth = {
+      getAuthSessionByTokenOrThrow: jest.fn()
+    } as unknown as AuthService;
+    const abuseProtection = {
+      enforce: jest.fn().mockResolvedValue(undefined)
+    } as unknown as AbuseProtectionService;
+
+    const controller = new QqMusicController(service, auth, abuseProtection);
+    const result = await controller.audioUrl(
+      "001abc123",
+      "exhigh",
+      undefined,
+      createRequest("198.51.100.88")
+    );
+
+    expect(result.url).toBe("https://ws.stream.qqmusic.qq.com/song.mp3");
+    expect(service.resolveAudio).toHaveBeenCalledWith(
+      "anonymous",
+      "001abc123",
+      "exhigh",
+      "198.51.100.88"
+    );
+  });
 });

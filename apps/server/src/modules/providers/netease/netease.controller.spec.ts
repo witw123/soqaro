@@ -69,4 +69,35 @@ describe("NeteaseController protections", () => {
     await expect(controller.getQrStatus("not-a-uuid", "valid-token")).rejects.toThrow(HttpException);
     await expect(controller.relatedPlaylists("bad-track-id", "valid-token")).rejects.toThrow(HttpException);
   });
+
+  it("allows anonymous audio-url resolution with client IP rate-limit isolation", async () => {
+    const service = {
+      resolveAudio: jest.fn().mockResolvedValue({
+        provider: "netease",
+        providerTrackId: "123456",
+        url: "https://m8.music.126.net/test.mp3",
+        mimeType: "audio/mpeg",
+        fileType: "mp3"
+      })
+    } as unknown as NeteaseService;
+    const auth = {
+      getAuthSessionByTokenOrThrow: jest.fn()
+    } as unknown as AuthService;
+    const controller = new NeteaseController(service, auth);
+
+    const result = await controller.audioUrl(
+      "123456",
+      "exhigh",
+      undefined,
+      createRequest("198.51.100.44")
+    );
+
+    expect(result.url).toBe("https://m8.music.126.net/test.mp3");
+    expect(service.resolveAudio).toHaveBeenCalledWith(
+      "anonymous",
+      "123456",
+      "exhigh",
+      "198.51.100.44"
+    );
+  });
 });

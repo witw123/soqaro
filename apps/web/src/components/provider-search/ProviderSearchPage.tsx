@@ -163,9 +163,27 @@ export function ProviderSearchPage({
     setUncontrolledKeywords(value);
   }, [onKeywordsChange]);
 
-  useEffect(() => {
-    if (hydrated && !activeSession) router.replace(authEntryHref as Route);
-  }, [activeSession, authEntryHref, hydrated, router]);
+  const requireAccount = useCallback(
+    (actionLabel: string) => {
+      if (activeSession) return true;
+      setErrorMessage(null);
+      setStatusMessage(`${actionLabel}需要登录账号。`);
+      router.push(authEntryHref as Route);
+      return false;
+    },
+    [activeSession, authEntryHref, router]
+  );
+
+  const handleToggleTrackFavorite = useCallback(
+    (track: Track) => {
+      if (!requireAccount("收藏歌曲")) return;
+      const willBeFavorite = !isFavoriteTrack(track);
+      void toggleFavoriteTrack(track)
+        .then(() => setStatusMessage(`已${willBeFavorite ? "收藏" : "取消收藏"}《${track.title}》。`))
+        .catch((error) => setErrorMessage(error instanceof Error ? error.message : "更新歌曲收藏失败。"));
+    },
+    [isFavoriteTrack, requireAccount, toggleFavoriteTrack]
+  );
 
   useEffect(() => {
     if (initialProvider && enabledProviders.includes(initialProvider)) {
@@ -211,7 +229,7 @@ export function ProviderSearchPage({
   }, [isConnected, keywords, provider, searchSuggestionsOpen]);
 
   useEffect(() => {
-    if (!activeSession || !enabledProviders.includes(provider)) return;
+    if (!enabledProviders.includes(provider)) return;
     searchRequestRef.current += 1;
     setResults([]);
     setBilibiliCollections([]);
@@ -224,7 +242,7 @@ export function ProviderSearchPage({
     setSearchSuggestionsOpen(false);
     setRemoteSuggestions([]);
     setRemoteHotWords([]);
-  }, [activeSession, provider]);
+  }, [provider]);
 
   const searchTracksForQuery = useCallback(async (query: string, customTid?: number, page = 1) => {
     const requestId = ++searchRequestRef.current;
@@ -260,7 +278,7 @@ export function ProviderSearchPage({
             singles.push(biliItem);
           }
         }
-        const ranked = await rankSearchResultsWithPersonalization(singles);
+        const ranked = await rankSearchResultsWithPersonalization(singles, activeSession?.userId);
         if (searchRequestRef.current === requestId) {
           setBilibiliCollections(collections);
           setResults(ranked);
@@ -269,7 +287,7 @@ export function ProviderSearchPage({
           setStatusMessage(null);
         }
       } else {
-        const ranked = await rankSearchResultsWithPersonalization(response.items);
+        const ranked = await rankSearchResultsWithPersonalization(response.items, activeSession?.userId);
         if (searchRequestRef.current === requestId) {
           setBilibiliCollections([]);
           setResults(ranked);
@@ -287,7 +305,7 @@ export function ProviderSearchPage({
         setPending(null);
       }
     }
-  }, [bilibiliSubCategory, onSearchActiveChange, provider]);
+  }, [activeSession?.userId, bilibiliSubCategory, onSearchActiveChange, provider]);
 
   const handleOpenBilibiliParts = useCallback(async (track: Track) => {
     const bvid = ("bvid" in track && typeof (track as { bvid?: unknown }).bvid === "string" ? (track as { bvid: string }).bvid : null) ?? track.providerTrackId.split(":")[0];
@@ -305,6 +323,7 @@ export function ProviderSearchPage({
   }, []);
 
   async function handleImportBilibiliSuccess(tracks: Track[], playlistTitle: string) {
+    if (!requireAccount("保存歌单")) return;
     try {
       setPending("import-bilibili-favorite");
       await soqaroApi.createPlaylist({
@@ -423,7 +442,7 @@ export function ProviderSearchPage({
   });
 
   async function openPlaylistPicker(track: Track, anchor: AnchoredDialogAnchor) {
-    if (pending) return;
+    if (!requireAccount("加入云端歌单") || pending) return;
     setPlaylistPickerTrack(track);
     setPlaylistPickerAlbum(null);
     setPlaylistPickerAnchor(anchor);
@@ -435,7 +454,7 @@ export function ProviderSearchPage({
   }
 
   async function openAlbumPlaylistPicker(albumToAdd: ProviderAlbumDetail, anchor: AnchoredDialogAnchor) {
-    if (pending) return;
+    if (!requireAccount("加入云端歌单") || pending) return;
     setPlaylistPickerTrack(null);
     setPlaylistPickerAlbum(albumToAdd);
     setPlaylistPickerAnchor(anchor);
@@ -481,12 +500,7 @@ export function ProviderSearchPage({
       onAddToPlaylist: (track, anchor) => void openPlaylistPicker(track, anchor),
       isFavorite: (track) => isFavoriteTrack(track),
       isTogglingFavorite: (track) => pendingFavoriteKey === `${track.provider}:${track.providerTrackId}`,
-      onToggleFavorite: (track) => {
-        const willBeFavorite = !isFavoriteTrack(track);
-        void toggleFavoriteTrack(track)
-          .then(() => setStatusMessage(`已${willBeFavorite ? "收藏" : "取消收藏"}《${track.title}》。`))
-          .catch((error) => setErrorMessage(error instanceof Error ? error.message : "更新歌曲收藏失败。"));
-      }
+      onToggleFavorite: handleToggleTrackFavorite
     };
   }
 
@@ -547,7 +561,7 @@ export function ProviderSearchPage({
   }
 
   async function saveProviderPlaylist(detail: ProviderPlaylistDetail) {
-    if (pending) return;
+    if (!requireAccount("保存歌单") || pending) return;
     setPending(`save-playlist:${detail.provider}:${detail.providerPlaylistId}`);
     setErrorMessage(null);
     try {
@@ -615,7 +629,7 @@ export function ProviderSearchPage({
   }
 
   async function toggleFavoriteAlbum(item: ProviderAlbumSummary | ProviderAlbumDetail) {
-    if (!activeSession) return;
+    if (!requireAccount("收藏")) return;
     const id = albumKey(item.provider, item.providerAlbumId);
     setErrorMessage(null);
     try {
@@ -848,9 +862,18 @@ export function ProviderSearchPage({
           ) : null}
 
           {!isConnected ? (
-            <div className="mt-8 flex items-center justify-between gap-4 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-5 py-4 text-sm text-amber-900 dark:text-amber-100/90">
-              <span>当前为免登录公开搜索，绑定 {providerName} 账号可使用完整播放及收藏导入等功能。</span>
-              <Link className="shrink-0 text-xs font-semibold text-amber-700 hover:text-amber-900 dark:text-amber-200 dark:hover:text-white" href="/app/profile">去绑定</Link>
+            <div className="mt-6 flex items-center justify-between gap-4 rounded-lg border-[0.5px] border-[var(--amber-6)] bg-[var(--amber-3)] px-3.5 py-2.5 text-xs text-[var(--amber-11)]">
+              <span>
+                {activeSession
+                  ? `当前为免登录公开搜索，绑定 ${providerName} 账号可使用完整播放及收藏导入。`
+                  : `当前为免登录公开搜索，登录后可绑定 ${providerName} 账号并使用歌单与收藏功能。`}
+              </span>
+              <Link
+                className="shrink-0 font-semibold text-[var(--amber-12)] hover:underline"
+                href={(activeSession ? "/app/profile" : authEntryHref) as Route}
+              >
+                {activeSession ? "去绑定" : "去登录"}
+              </Link>
             </div>
           ) : null}
 
@@ -865,12 +888,7 @@ export function ProviderSearchPage({
               }}
               pendingTrackId={pending}
               isFavorite={isFavoriteTrack}
-              onToggleFavorite={(track) => {
-                const willBeFavorite = !isFavoriteTrack(track);
-                void toggleFavoriteTrack(track)
-                  .then(() => setStatusMessage(`已${willBeFavorite ? "收藏" : "取消收藏"}《${track.title}》。`))
-                  .catch((error) => setErrorMessage(error instanceof Error ? error.message : "更新歌曲收藏失败。"));
-              }}
+              onToggleFavorite={handleToggleTrackFavorite}
               isCollectionFavorite={favoriteAlbumIds.has(albumKey("bilibili", bilibiliPartDetail.bvid))}
               onToggleFavoriteCollection={async (coll) => {
                 await toggleFavoriteAlbum({
@@ -965,12 +983,7 @@ export function ProviderSearchPage({
                 onImportPlaylist={openPlaylistPicker}
                 isFavorite={isFavoriteTrack}
                 isTogglingFavorite={(track) => pendingFavoriteKey === `${track.provider}:${track.providerTrackId}`}
-                onToggleFavorite={(track) => {
-                  const willBeFavorite = !isFavoriteTrack(track);
-                  void toggleFavoriteTrack(track)
-                    .then(() => setStatusMessage(`已${willBeFavorite ? "收藏" : "取消收藏"}《${track.title}》。`))
-                    .catch((error) => setErrorMessage(error instanceof Error ? error.message : "更新歌曲收藏失败。"));
-                }}
+                onToggleFavorite={handleToggleTrackFavorite}
                 onPlay={playProviderTrack}
                 onOpenBilibiliParts={handleOpenBilibiliParts}
               />
@@ -1034,6 +1047,7 @@ export function ProviderSearchPage({
 
   const bilibiliImportDialog = (
     <BilibiliImportDialog
+      canSaveToCloudPlaylist={Boolean(activeSession)}
       open={importDialogOpen}
       onClose={() => setImportDialogOpen(false)}
       onImportSuccess={(tracks, title) => void handleImportBilibiliSuccess(tracks, title)}

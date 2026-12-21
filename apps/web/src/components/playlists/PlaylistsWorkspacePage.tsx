@@ -117,13 +117,6 @@ export function PlaylistsWorkspacePage({
     return () => window.removeEventListener(playlistsChangedEventName, handleChanged);
   }, [refreshAll]);
 
-  useEffect(() => {
-    if (!hydrated || activeSession) return;
-    if (!embedded) {
-      router.replace(authEntryHref as Route);
-    }
-  }, [activeSession, authEntryHref, embedded, hydrated, router]);
-
   // Populate initial cover candidates from playlist metadata.
   useEffect(() => {
     setNetworkArtworkById((current) => {
@@ -245,7 +238,24 @@ export function PlaylistsWorkspacePage({
     return pendingFavoriteKey === `${track.provider}:${track.providerTrackId}`;
   };
 
-  const content = selectedPlaylist ? (
+  const content = !hydrated ? (
+    <div className={embedded ? "min-h-40" : "min-h-[calc(100*var(--app-dvh))] bg-background"} />
+  ) : !activeSession ? (
+    <section className="flex flex-col items-center justify-center rounded-xl border-[0.5px] border-[var(--slate-6)] bg-[var(--slate-2)] px-6 py-10 text-center">
+      <h2 className="text-sm font-semibold text-[var(--slate-12)]">云端歌单</h2>
+      <p className="mt-1.5 text-xs text-[var(--slate-11)]">
+        登录账号后可创建并同步云端歌单。
+      </p>
+      <Button
+        className="mt-4"
+        onClick={() => router.push(authEntryHref as Route)}
+        size="sm"
+        type="button"
+      >
+        登录 / 注册
+      </Button>
+    </section>
+  ) : selectedPlaylist ? (
     <PlaylistDetailView
       isFavorite={isTrackFavorite}
       isTogglingFavorite={isTrackTogglingFavorite}

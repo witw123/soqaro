@@ -1,4 +1,3 @@
-import { UnauthorizedException } from "@nestjs/common";
 import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
 import type { AbuseProtectionService } from "../../../common/security/abuse-protection.service";
@@ -70,25 +69,48 @@ describe("AlistController", () => {
     return { controller, service, abuseProtection };
   }
 
-  it("requires authentication on all AList endpoints", async () => {
-    const { controller } = createController();
+  it("allows anonymous AList requests with IP-scoped rate limits", async () => {
+    jest.spyOn(providerStream, "pipeWebStreamToResponse").mockResolvedValue(undefined);
+    const { controller, abuseProtection } = createController();
     const { res } = createResponse();
 
     await expect(
-      controller.testConnection(undefined, createRequest(), { url: "https://alist.example.com" })
-    ).rejects.toThrow(UnauthorizedException);
+      controller.testConnection(undefined, createRequest("203.0.113.11"), {
+        url: "https://alist.example.com"
+      })
+    ).resolves.toEqual({ ok: true, message: "ok" });
 
     await expect(
-      controller.listDirectory(undefined, createRequest(), { url: "https://alist.example.com" })
-    ).rejects.toThrow(UnauthorizedException);
+      controller.listDirectory(undefined, createRequest("203.0.113.11"), {
+        url: "https://alist.example.com"
+      })
+    ).resolves.toMatchObject({ currentPath: "/" });
 
     await expect(
-      controller.getFile(undefined, createRequest(), { url: "https://alist.example.com", path: "/a.mp3" })
-    ).rejects.toThrow(UnauthorizedException);
+      controller.getFile(undefined, createRequest("203.0.113.11"), {
+        url: "https://alist.example.com",
+        path: "/a.mp3"
+      })
+    ).resolves.toMatchObject({ name: "a.mp3" });
 
-    await expect(
-      controller.streamAudio(undefined, { url: "https://alist.example.com/a.mp3" }, undefined, createRequest(), res)
-    ).rejects.toThrow(UnauthorizedException);
+    await controller.streamAudio(
+      undefined,
+      { url: "https://alist.example.com/a.mp3" },
+      undefined,
+      createRequest("203.0.113.11"),
+      res
+    );
+
+    expect(abuseProtection.enforce).toHaveBeenCalledWith(
+      "storage:alist:test",
+      [{ name: "ip", value: "203.0.113.11" }],
+      expect.any(Object)
+    );
+    expect(abuseProtection.enforce).toHaveBeenCalledWith(
+      "storage:alist:stream",
+      [{ name: "ip", value: "203.0.113.11" }],
+      expect.any(Object)
+    );
   });
 
   it("sets hardened headers, omits wildcard CORS, and passes maxBytes on authenticated stream", async () => {

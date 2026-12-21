@@ -205,7 +205,7 @@ function BottomPlayerBase({
     isPlaying,
     progressMs: boundedProgressMs
   });
-  const favoriteTrack = toFavoriteTrackCandidate(currentTrack);
+  const favoriteTrack = activeSession ? toFavoriteTrackCandidate(currentTrack) : null;
   const {
     isFavorite: isFavoriteTrack,
     pendingFavoriteKey,
@@ -217,7 +217,7 @@ function BottomPlayerBase({
     : false;
   const toggleCurrentFavorite = useCallback(() => {
     if (!favoriteTrack) return;
-    void toggleFavoriteTrack(favoriteTrack);
+    void toggleFavoriteTrack(favoriteTrack).catch(() => undefined);
   }, [favoriteTrack, toggleFavoriteTrack]);
   const playerSurfaceStyle = {
     backgroundColor: artworkPalette.surface,

@@ -187,7 +187,8 @@ export class QqMusicController {
   async audioUrl(
     @Param("trackId") id: string,
     @Query("quality") quality: string | undefined,
-    @Headers("x-session-token") token?: string
+    @Headers("x-session-token") token: string | undefined,
+    @Req() request: Request
   ) {
     const parsedId = qqMusicTrackIdSchema.safeParse(id);
     if (!parsedId.success) {
@@ -205,7 +206,12 @@ export class QqMusicController {
         HttpStatus.BAD_REQUEST
       );
     }
-    return this.service.resolveAudio(await this.user(token), parsedId.data, parsedQuality.data);
+    return this.service.resolveAudio(
+      await this.optionalUser(token),
+      parsedId.data,
+      parsedQuality.data,
+      resolveClientIp(request)
+    );
   }
 
   @Get("tracks/:trackId/audio")

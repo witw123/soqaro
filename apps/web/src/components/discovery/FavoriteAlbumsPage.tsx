@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ProviderAlbumDetail, ProviderAlbumFavorite, ProviderArtistFavorite, ProviderTrackCandidate } from "@soqaro/shared";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
@@ -42,7 +42,9 @@ export function FavoriteAlbumsPage({
   onBack?: () => void;
 }) {
   const router = useRouter();
-  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app/profile" });
+  const authEntryHref = buildWorkspaceAuthHref({
+    redirectTo: embedded ? "/app/playlists" : "/app/profile"
+  });
   const { activeSession, hydrated } = useSessionIdentity({
     sessionStorageKey: "soqaro-session",
     initialStatusMessage: ""
@@ -77,9 +79,6 @@ export function FavoriteAlbumsPage({
   const [playlistPickerAnchor, setPlaylistPickerAnchor] = useState<AnchoredDialogAnchor | null>(null);
   const [playlistPickerOptions, setPlaylistPickerOptions] = useState<ProviderPlaylistPickerOption[]>([]);
   const [playlistPickerLoading, setPlaylistPickerLoading] = useState(false);
-  useEffect(() => {
-    if (hydrated && !activeSession) router.replace(authEntryHref as Route);
-  }, [activeSession, authEntryHref, hydrated, router]);
 
   function toggleFavoriteSong(track: Track) {
     void toggleFavoriteTrack(track)
@@ -234,7 +233,41 @@ export function FavoriteAlbumsPage({
     }
   }
 
-  if (!hydrated || !activeSession) return <div className="min-h-[calc(100*var(--app-dvh))] bg-background" />;
+  if (!hydrated) {
+    return (
+      <div
+        className={embedded ? "min-h-40" : "min-h-[calc(100*var(--app-dvh))] bg-background"}
+      />
+    );
+  }
+
+  if (!activeSession) {
+    const guestCard = (
+      <section className="flex flex-col items-center justify-center rounded-xl border-[0.5px] border-[var(--slate-6)] bg-[var(--slate-2)] px-6 py-10 text-center">
+        <h2 className="text-sm font-semibold text-[var(--slate-12)]">云端收藏</h2>
+        <p className="mt-1.5 text-xs text-[var(--slate-11)]">
+          登录账号后可查看并管理收藏的歌曲、专辑与歌手。
+        </p>
+        <Button
+          className="mt-4"
+          onClick={() => router.push(authEntryHref as Route)}
+          size="sm"
+          type="button"
+        >
+          登录 / 注册
+        </Button>
+      </section>
+    );
+
+    if (embedded) return guestCard;
+    return (
+      <main className="workspace-page hide-scrollbar relative overflow-y-auto md:pl-60 lg:pb-28">
+        <div className="workspace-page__inner workspace-page__inner--wide relative z-10 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(var(--room-mobile-bottom-inset)+2.5rem)] sm:pt-6 md:pt-8 md:pb-28">
+          {guestCard}
+        </div>
+      </main>
+    );
+  }
 
   const detailItem = detail
     ? items.find((item) => item.provider === detail.provider && item.providerAlbumId === detail.providerAlbumId) ?? null

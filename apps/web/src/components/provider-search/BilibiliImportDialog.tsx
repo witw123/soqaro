@@ -17,13 +17,15 @@ type BilibiliImportDialogProps = {
   onClose: () => void;
   onImportSuccess: (tracks: BilibiliTrackCandidate[], title: string) => void;
   onAddToQueue?: (tracks: BilibiliTrackCandidate[]) => void;
+  canSaveToCloudPlaylist?: boolean;
 };
 
 export function BilibiliImportDialog({
   open,
   onClose,
   onImportSuccess,
-  onAddToQueue
+  onAddToQueue,
+  canSaveToCloudPlaylist = true
 }: BilibiliImportDialogProps) {
   const [urlInput, setUrlInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -195,7 +197,7 @@ export function BilibiliImportDialog({
                 </Button>
               )}
               <Button type="button" size="sm" variant="default" onClick={handleSaveAsPlaylist}>
-                保存为本地歌单
+                {canSaveToCloudPlaylist ? "保存为云端歌单" : "登录后保存歌单"}
               </Button>
             </>
           )}

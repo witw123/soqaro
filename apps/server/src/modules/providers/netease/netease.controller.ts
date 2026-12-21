@@ -167,9 +167,10 @@ export class NeteaseController {
   async audioUrl(
     @Param("trackId") trackId: string,
     @Query("quality") quality: string | undefined,
-    @Headers("x-session-token") sessionToken: string | undefined
+    @Headers("x-session-token") sessionToken: string | undefined,
+    @Req() request: Request
   ) {
-    const userId = await this.getCurrentUserId(sessionToken);
+    const userId = await this.getOptionalUserId(sessionToken);
     const parsedTrackId = neteaseTrackIdSchema.safeParse(trackId);
     if (!parsedTrackId.success) {
       throw new HttpException(
@@ -186,7 +187,12 @@ export class NeteaseController {
         HttpStatus.BAD_REQUEST
       );
     }
-    return this.service.resolveAudio(userId, parsedTrackId.data, parsedQuality.data);
+    return this.service.resolveAudio(
+      userId,
+      parsedTrackId.data,
+      parsedQuality.data,
+      resolveClientIp(request)
+    );
   }
 
   @Get("tracks/:trackId/audio")

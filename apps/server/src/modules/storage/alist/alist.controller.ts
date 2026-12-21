@@ -7,8 +7,7 @@ import {
   Post,
   Query,
   Req,
-  Res,
-  UnauthorizedException
+  Res
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { AbuseProtectionService } from "../../../common/security/abuse-protection.service";
@@ -38,15 +37,7 @@ export class AlistController {
     @Req() request: Request,
     @Body() body: Record<string, unknown>
   ) {
-    const userId = await this.requireUser(sessionToken);
-    await this.abuseProtection?.enforce(
-      "storage:alist:test",
-      [
-        { name: "ip", value: resolveClientIp(request) },
-        { name: "user", value: userId }
-      ],
-      { limit: 20, windowMs: 5 * 60 * 1000 }
-    );
+    await this.enforcePublicRateLimit("storage:alist:test", request, sessionToken, 20, 5 * 60 * 1000);
     const payload = parseRequestBody(alistTestConfigBodySchema, body);
     return this.service.testConnection(payload.url, payload.mountPath, payload.token);
   }
@@ -57,15 +48,7 @@ export class AlistController {
     @Req() request: Request,
     @Body() body: Record<string, unknown>
   ) {
-    const userId = await this.requireUser(sessionToken);
-    await this.abuseProtection?.enforce(
-      "storage:alist:list",
-      [
-        { name: "ip", value: resolveClientIp(request) },
-        { name: "user", value: userId }
-      ],
-      { limit: 120, windowMs: 5 * 60 * 1000 }
-    );
+    await this.enforcePublicRateLimit("storage:alist:list", request, sessionToken, 120, 5 * 60 * 1000);
     const payload = parseRequestBody(alistListDirectoryBodySchema, body);
     return this.service.listDirectory(
       payload.url,
@@ -83,15 +66,7 @@ export class AlistController {
     @Req() request: Request,
     @Body() body: Record<string, unknown>
   ) {
-    const userId = await this.requireUser(sessionToken);
-    await this.abuseProtection?.enforce(
-      "storage:alist:file",
-      [
-        { name: "ip", value: resolveClientIp(request) },
-        { name: "user", value: userId }
-      ],
-      { limit: 120, windowMs: 5 * 60 * 1000 }
-    );
+    await this.enforcePublicRateLimit("storage:alist:file", request, sessionToken, 120, 5 * 60 * 1000);
     const payload = parseRequestBody(alistGetFileBodySchema, body);
     return this.service.getFileDetail(payload.url, payload.path, payload.token);
   }
@@ -104,15 +79,7 @@ export class AlistController {
     @Req() req: Request,
     @Res() res: Response
   ) {
-    const userId = await this.requireUser(sessionToken);
-    await this.abuseProtection?.enforce(
-      "storage:alist:stream",
-      [
-        { name: "ip", value: resolveClientIp(req) },
-        { name: "user", value: userId }
-      ],
-      { limit: 180, windowMs: 10 * 60 * 1000 }
-    );
+    await this.enforcePublicRateLimit("storage:alist:stream", req, sessionToken, 180, 10 * 60 * 1000);
     const payload = parseRequestBody(alistStreamQuerySchema, query);
     const streamResult = await this.service.fetchAudioStream(payload.url, range);
 
@@ -145,11 +112,27 @@ export class AlistController {
     });
   }
 
-  private async requireUser(token?: string): Promise<string> {
+  private async enforcePublicRateLimit(
+    scope: string,
+    request: Request,
+    token: string | undefined,
+    limit: number,
+    windowMs: number
+  ) {
+    const userId = await this.optionalUser(token);
+    const dimensions = [{ name: "ip", value: resolveClientIp(request) }];
+    if (userId) {
+      dimensions.push({ name: "user", value: userId });
+    }
+    await this.abuseProtection?.enforce(scope, dimensions, { limit, windowMs });
+  }
+
+  private async optionalUser(token?: string): Promise<string | undefined> {
+    if (!token) return undefined;
     try {
       return (await this.auth.getAuthSessionByTokenOrThrow(token)).userId;
-    } catch (error) {
-      throw new UnauthorizedException(error instanceof Error ? error.message : "Unauthorized.");
+    } catch {
+      return undefined;
     }
   }
 }

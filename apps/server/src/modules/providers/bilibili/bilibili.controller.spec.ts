@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { HttpException, HttpStatus, NotFoundException } from "@nestjs/common";
 import { createApiErrorResponse, errorCodes } from "@soqaro/shared";
 import { EventEmitter } from "node:events";
 import type { Request, Response } from "express";
@@ -78,21 +78,43 @@ describe("BilibiliController", () => {
     };
   }
 
-  it("requires authentication on favorite import, audio-url, and audio proxy", async () => {
-    const { controller } = createController();
+  it("allows anonymous favorite import, audio-url, and audio stream with IP rate limits", async () => {
+    jest.spyOn(providerStream, "pipeWebStreamToResponse").mockResolvedValue(undefined);
+    const { controller, abuseProtection } = createController();
     const { res } = createResponse();
 
     await expect(
-      controller.importFavorite(undefined, createRequest(), { url: "123456" }, {})
-    ).rejects.toThrow(UnauthorizedException);
+      controller.importFavorite(undefined, createRequest("203.0.113.10"), { url: "123456" }, {})
+    ).resolves.toEqual({ items: [], total: 0 });
 
     await expect(
-      controller.getAudioUrl("BV1xx411c7mD", {}, undefined, createRequest())
-    ).rejects.toThrow(UnauthorizedException);
+      controller.getAudioUrl("BV1xx411c7mD", {}, undefined, createRequest("203.0.113.10"))
+    ).resolves.toEqual({ url: "https://cdn.bilivideo.com/a.m4s" });
 
-    await expect(
-      controller.getAudioStream("BV1xx411c7mD", {}, undefined, undefined, createRequest(), res)
-    ).rejects.toThrow(UnauthorizedException);
+    await controller.getAudioStream(
+      "BV1xx411c7mD",
+      {},
+      undefined,
+      undefined,
+      createRequest("203.0.113.10"),
+      res
+    );
+
+    expect(abuseProtection.enforce).toHaveBeenCalledWith(
+      "bilibili:favorites:import",
+      [{ name: "ip", value: "203.0.113.10" }],
+      expect.any(Object)
+    );
+    expect(abuseProtection.enforce).toHaveBeenCalledWith(
+      "bilibili:audio-url",
+      [{ name: "ip", value: "203.0.113.10" }],
+      expect.any(Object)
+    );
+    expect(abuseProtection.enforce).toHaveBeenCalledWith(
+      "bilibili:audio",
+      [{ name: "ip", value: "203.0.113.10" }],
+      expect.any(Object)
+    );
   });
 
   it("validates trackId bvid/cid and favorite pagination bounds", async () => {

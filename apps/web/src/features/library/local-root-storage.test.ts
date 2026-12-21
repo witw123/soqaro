@@ -1,11 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildCachedAudioFileName,
   classifyLocalRootRelativePath,
   inferAudioExtensionFromMime,
   isDirectCacheEligibleUrl,
   isSupportedAudioFileName,
-  parseAudioFileNameMetadata
+  parseAudioFileNameMetadata,
+  scheduleDeferredAudioCache
 } from "./local-root-storage";
 
 describe("local-root-storage helpers", () => {
@@ -74,5 +75,57 @@ describe("local-root-storage helpers", () => {
     expect(isDirectCacheEligibleUrl("/v1/storage/alist/stream?url=https%3A%2F%2Fcdn.example%2Fa.mp3", false)).toBe(false);
     expect(isDirectCacheEligibleUrl("blob:https://soqaro.witw.top/uuid", false)).toBe(false);
     expect(isDirectCacheEligibleUrl("http://cdn.example.com/insecure.mp3", false)).toBe(false);
+  });
+
+  it("defers background caching until audio buffers comfortably and honors abort", () => {
+    const listeners = new Map<string, Set<EventListener>>();
+    let readyState = 1;
+    const fakeAudio = {
+      get readyState() {
+        return readyState;
+      },
+      currentTime: 0,
+      duration: 200,
+      paused: false,
+      buffered: {
+        length: 0,
+        start: () => 0,
+        end: () => 0
+      },
+      addEventListener: (type: string, fn: EventListener) => {
+        const set = listeners.get(type) ?? new Set<EventListener>();
+        set.add(fn);
+        listeners.set(type, set);
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        listeners.get(type)?.delete(fn);
+      }
+    } as unknown as HTMLAudioElement;
+
+    const controller = new AbortController();
+    const runCache = vi.fn();
+    scheduleDeferredAudioCache(fakeAudio, runCache, controller.signal);
+
+    // Must not start downloading concurrently while still loading initial metadata
+    expect(runCache).not.toHaveBeenCalled();
+
+    // Once browser reports canplaythrough (readyState 4), background cache begins once
+    readyState = 4;
+    for (const handler of listeners.get("canplaythrough") ?? []) {
+      handler(new Event("canplaythrough"));
+    }
+    expect(runCache).toHaveBeenCalledTimes(1);
+
+    // Aborted before ready must never run
+    const abortedController = new AbortController();
+    const cancelledRun = vi.fn();
+    readyState = 1;
+    scheduleDeferredAudioCache(fakeAudio, cancelledRun, abortedController.signal);
+    abortedController.abort();
+    readyState = 4;
+    for (const handler of listeners.get("canplaythrough") ?? []) {
+      handler(new Event("canplaythrough"));
+    }
+    expect(cancelledRun).not.toHaveBeenCalled();
   });
 });

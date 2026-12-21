@@ -559,5 +559,34 @@ describe("BilibiliService and Utilities", () => {
         undefined
       );
     });
+
+    it("skips upstream getVideoView calls on cached consecutive Range requests", async () => {
+      mockClient.getVideoView.mockResolvedValue({
+        bvid: "BV1RangeFast1",
+        aid: 77,
+        title: "流媒体曲目",
+        pic: "",
+        desc: "",
+        duration: 210,
+        owner: { mid: 1, name: "UP", face: "" },
+        pages: [{ cid: 3003, page: 1, part: "P1", duration: 210 }]
+      });
+      mockClient.getPlayUrl.mockResolvedValueOnce({
+        dash: {
+          audio: [
+            { id: 30280, baseUrl: "https://upos-fast.bilivideo.com/track.m4s", backupUrl: [], bandwidth: 192000, codecs: "mp4a" }
+          ]
+        }
+      });
+      mockClient.fetchAudioStream.mockResolvedValue({ status: 206, headers: {}, body: null });
+
+      await service.openAudioStream("BV1RangeFast1", 3003, "exhigh", "bytes=0-65535");
+      await service.openAudioStream("BV1RangeFast1", 3003, "exhigh", "bytes=65536-131071");
+      await service.openAudioStream("BV1RangeFast1", undefined, "exhigh", "bytes=131072-196607");
+
+      expect(mockClient.getVideoView).toHaveBeenCalledTimes(1);
+      expect(mockClient.getPlayUrl).toHaveBeenCalledTimes(1);
+      expect(mockClient.fetchAudioStream).toHaveBeenCalledTimes(3);
+    });
   });
 });

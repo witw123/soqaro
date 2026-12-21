@@ -17,13 +17,16 @@ import {
 } from "@/lib/network/soqaro-api";
 import {
   cacheDirectStreamToLocalRoot,
-  readCachedTrackAudioFile
+  readCachedTrackAudioFile,
+  scheduleDeferredAudioCache
 } from "@/features/library/local-root-storage";
 import { resolveRoomPlaybackPositionMs } from "@/features/playback/room-playback-clock";
 
-const DRIFT_CORRECTION_INTERVAL_MS = 1_000;
-const DRIFT_RESEEK_THRESHOLD_SEC = 0.8;
+const DRIFT_CORRECTION_INTERVAL_MS = 1_500;
+const DRIFT_RESEEK_THRESHOLD_SEC = 1.0;
+const INITIAL_SEEK_TOLERANCE_SEC = 0.25;
 const PAUSED_RESEEK_THRESHOLD_SEC = 0.4;
+const POST_SEEK_COOLDOWN_MS = 2_000;
 
 const PROVIDER_AUTH_ERROR_CODES = new Set<ErrorCode>([
   errorCodes.neteaseAccountRequired,
@@ -139,6 +142,9 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
   const activeObjectUrlRef = useRef<string | null>(null);
   const activeSourceFromCacheRef = useRef(false);
   const cacheAbortRef = useRef<AbortController | null>(null);
+  const initialSeekAppliedKeyRef = useRef<string | null>(null);
+  const lastSyncedTimelineKeyRef = useRef<string | null>(null);
+  const lastSeekAtMsRef = useRef(0);
 
   const revokeActiveObjectUrl = useCallback(() => {
     if (activeObjectUrlRef.current) {
@@ -198,9 +204,23 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
 
       if (hasMetadata) {
         const drift = Math.abs(audio.currentTime - targetSec);
-        if (syncOptions?.forceSeek || drift >= DRIFT_RESEEK_THRESHOLD_SEC) {
+        const now = Date.now();
+        const withinCooldown =
+          !audio.paused && now - lastSeekAtMsRef.current < POST_SEEK_COOLDOWN_MS;
+        const thresholdSec = syncOptions?.forceSeek
+          ? INITIAL_SEEK_TOLERANCE_SEC
+          : audio.paused
+            ? INITIAL_SEEK_TOLERANCE_SEC
+            : DRIFT_RESEEK_THRESHOLD_SEC;
+        const canSeekNow =
+          drift >= thresholdSec &&
+          (!audio.seeking || Boolean(syncOptions?.forceSeek)) &&
+          (!withinCooldown || Boolean(syncOptions?.forceSeek));
+
+        if (canSeekNow) {
           try {
             audio.currentTime = targetSec;
+            lastSeekAtMsRef.current = now;
           } catch {
             // Ignore seek failure while media metadata is still settling.
           }
@@ -258,6 +278,8 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     if (!active || !activeTrackId || activeMediaEpoch === null) {
       playAttemptIdRef.current += 1;
       loadedSourceKeyRef.current = null;
+      initialSeekAppliedKeyRef.current = null;
+      lastSyncedTimelineKeyRef.current = null;
       cacheAbortRef.current?.abort();
       if (!audio.paused) {
         audio.pause();
@@ -298,6 +320,8 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
           if (!element) return;
           const objectUrl = URL.createObjectURL(cachedFile);
           loadedSourceKeyRef.current = nextSourceKey;
+          initialSeekAppliedKeyRef.current = null;
+          lastSyncedTimelineKeyRef.current = null;
           cacheAbortRef.current?.abort();
           element.pause();
           revokeActiveObjectUrl();
@@ -349,27 +373,37 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
         : resolved;
 
       loadedSourceKeyRef.current = nextSourceKey;
+      initialSeekAppliedKeyRef.current = null;
+      lastSyncedTimelineKeyRef.current = null;
       element.pause();
       revokeActiveObjectUrl();
       applyAudioSource(element, finalSource);
       element.load();
       void syncElementToPlayback({ forceSeek: true });
 
-      // Cache direct upstream / desktop loopback audio to local disk with zero server traffic.
+      // Defer disk caching until `<audio>` has buffered comfortably so startup
+      // playback gets full network bandwidth with zero server traffic.
       cacheAbortRef.current?.abort();
       if (!finalSource.useCredentials && track.sourceRef?.trackId) {
         const cacheController = new AbortController();
         cacheAbortRef.current = cacheController;
-        void cacheDirectStreamToLocalRoot({
-          provider: track.sourceType,
-          trackId: track.sourceRef.trackId,
-          quality: preferredQuality,
-          url: finalSource.url,
-          useCredentials: finalSource.useCredentials,
-          mimeType: finalSource.mimeType,
-          overwrite: retryNonce > 0,
-          signal: cacheController.signal
-        });
+        const trackIdToCache = track.sourceRef.trackId;
+        scheduleDeferredAudioCache(
+          element,
+          () => {
+            void cacheDirectStreamToLocalRoot({
+              provider: track.sourceType,
+              trackId: trackIdToCache,
+              quality: preferredQuality,
+              url: finalSource.url,
+              useCredentials: finalSource.useCredentials,
+              mimeType: finalSource.mimeType,
+              overwrite: retryNonce > 0,
+              signal: cacheController.signal
+            });
+          },
+          cacheController.signal
+        );
       }
     })().catch((error) => {
       if (cancelled || isAbortError(error) || !activeRef.current) {
@@ -407,21 +441,32 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
   ]);
 
   // Sync play/pause/seek state onto the already-loaded audio element.
+  // Depend strictly on primitive timeline fields so unrelated room snapshot
+  // updates (chat, presence, queue, playbackMode) never force a hard re-seek.
+  const playbackTrackId = playback?.currentTrackId ?? null;
+  const playbackMediaEpoch = playback?.mediaEpoch ?? null;
+  const playbackStatus = playback?.status ?? null;
+  const playbackPositionMs = playback?.positionMs ?? null;
+  const playbackStartedAt = playback?.startedAt ?? null;
+
   useEffect(() => {
-    if (!active || !playback || !currentTrack || !loadedSourceKeyRef.current) {
+    if (!active || !activeTrackId || !loadedSourceKeyRef.current || !playbackTrackId) {
       return;
     }
+    const timelineKey = `${playbackTrackId}|${playbackMediaEpoch ?? ""}|${playbackStatus ?? ""}|${playbackPositionMs ?? ""}|${playbackStartedAt ?? ""}`;
+    if (lastSyncedTimelineKeyRef.current === timelineKey) {
+      return;
+    }
+    lastSyncedTimelineKeyRef.current = timelineKey;
     void syncElementToPlayback({ forceSeek: true });
   }, [
     active,
-    currentTrack,
-    playback,
-    playback?.currentTrackId,
-    playback?.mediaEpoch,
-    playback?.playbackRevision,
-    playback?.status,
-    playback?.positionMs,
-    playback?.startedAt,
+    activeTrackId,
+    playbackMediaEpoch,
+    playbackPositionMs,
+    playbackStartedAt,
+    playbackStatus,
+    playbackTrackId,
     syncElementToPlayback
   ]);
 
@@ -430,8 +475,21 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     const audio = audioRef.current;
     if (!audio || !active) return;
 
-    const handleReady = () => {
-      void syncElementToPlayback({ forceSeek: true });
+    const handleLoadedMetadata = () => {
+      const sourceKey = loadedSourceKeyRef.current;
+      const shouldInitialSeek = Boolean(sourceKey && initialSeekAppliedKeyRef.current !== sourceKey);
+      if (shouldInitialSeek) {
+        initialSeekAppliedKeyRef.current = sourceKey;
+      }
+      void syncElementToPlayback({ forceSeek: shouldInitialSeek });
+    };
+
+    const handleCanPlay = () => {
+      // Never force-seek on `canplay`: seeking flushes the audio buffer and
+      // re-fires `canplay`, which would cause an infinite stutter loop.
+      if (audio.paused && playbackRef.current?.status === "playing") {
+        void syncElementToPlayback({ forceSeek: false });
+      }
     };
 
     const handleError = () => {
@@ -475,13 +533,13 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       void onTrackEndedRef.current?.();
     };
 
-    audio.addEventListener("loadedmetadata", handleReady);
-    audio.addEventListener("canplay", handleReady);
+    audio.addEventListener("loadedmetadata", handleLoadedMetadata);
+    audio.addEventListener("canplay", handleCanPlay);
     audio.addEventListener("error", handleError);
     audio.addEventListener("ended", handleEnded);
     return () => {
-      audio.removeEventListener("loadedmetadata", handleReady);
-      audio.removeEventListener("canplay", handleReady);
+      audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      audio.removeEventListener("canplay", handleCanPlay);
       audio.removeEventListener("error", handleError);
       audio.removeEventListener("ended", handleEnded);
     };
@@ -489,13 +547,21 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
 
   // Periodic drift correction while playing.
   useEffect(() => {
-    if (!active || playback?.status !== "playing" || !currentTrack) {
+    if (!active || playbackStatus !== "playing" || !activeTrackId) {
       return;
     }
 
     const timer = window.setInterval(() => {
       const audio = audioRef.current;
-      if (!audio || audio.paused || audio.seeking || audio.readyState < 2) {
+      // Require HAVE_FUTURE_DATA (readyState >= 3) and respect post-seek cooldown
+      // so buffering hiccups never trigger compounding seeks.
+      if (
+        !audio ||
+        audio.paused ||
+        audio.seeking ||
+        audio.readyState < 3 ||
+        Date.now() - lastSeekAtMsRef.current < POST_SEEK_COOLDOWN_MS
+      ) {
         return;
       }
       const targetSec = computeTargetPositionSec();
@@ -503,6 +569,7 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       if (drift >= DRIFT_RESEEK_THRESHOLD_SEC) {
         try {
           audio.currentTime = targetSec;
+          lastSeekAtMsRef.current = Date.now();
         } catch {
           // Ignore transient seek errors while buffering.
         }
@@ -510,7 +577,7 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     }, DRIFT_CORRECTION_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [active, audioRef, computeTargetPositionSec, currentTrack, playback?.status]);
+  }, [active, activeTrackId, audioRef, computeTargetPositionSec, playbackStatus]);
 
   const unlockAudio = useCallback(async () => {
     return syncElementToPlayback({ forceSeek: true });

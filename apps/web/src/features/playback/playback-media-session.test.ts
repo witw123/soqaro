@@ -127,6 +127,28 @@ describe("browser media session", () => {
       position: 15,
       playbackRate: 1
     });
+
+    // Repeated 250ms progress ticks for the same track must NOT recreate MediaMetadata
+    // or spam setPositionState.
+    const initialMetadataRef = mediaSession.metadata;
+    syncBrowserMediaSession({
+      track: {
+        id: "track_1",
+        title: "夜航",
+        artist: "音乐房",
+        album: "现场",
+        artworkUrl: "https://example.com/cover.jpg",
+        durationMs: 180_000
+      } as never,
+      playback: {
+        currentTrackId: "track_1",
+        status: "playing",
+        positionMs: 15_250
+      },
+      positionMs: 15_250
+    });
+    expect(mediaSession.metadata).toBe(initialMetadataRef);
+    expect(mediaSession.setPositionState).toHaveBeenCalledTimes(1);
   });
 
   it("defers the browser media session to the native plugin on Capacitor", () => {

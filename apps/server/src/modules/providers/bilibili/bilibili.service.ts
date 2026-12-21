@@ -176,6 +176,11 @@ export class BilibiliService {
     };
   }
 
+  private readonly videoMetaCache = new Map<
+    string,
+    { cid: number; aid?: number; expiresAt: number }
+  >();
+
   private readonly audioStreamCache = new Map<
     string,
     {
@@ -187,6 +192,13 @@ export class BilibiliService {
       expiresAt: number;
     }
   >();
+
+  private pruneVideoMetaCache(now: number) {
+    if (this.videoMetaCache.size < 256) return;
+    for (const [key, entry] of this.videoMetaCache) {
+      if (entry.expiresAt <= now) this.videoMetaCache.delete(key);
+    }
+  }
 
   /** 写入前顺手淘汰过期项,缓存只增不减的历史问题在此收口。 */
   private pruneAudioStreamCache(now: number) {
@@ -212,15 +224,51 @@ export class BilibiliService {
     fromCache: boolean;
   }> {
     const now = Date.now();
-    let viewData = null;
-    try {
-      viewData = await this.client.getVideoView(bvid);
-    } catch {
-      viewData = null;
-    }
-    const resolvedCid = cid ?? viewData?.pages?.[0]?.cid ?? (await this.resolveFirstCid(bvid));
-    const targetAid = viewData?.aid ? Number(viewData.aid) : undefined;
     const tier = extractBilibiliAudioTier(quality);
+
+    // Fast path: check in-memory stream cache BEFORE touching Bilibili's view API
+    // so consecutive HTTP Range requests never stall on extra upstream round-trips.
+    const cachedMeta = this.videoMetaCache.get(bvid);
+    const validMeta = cachedMeta && cachedMeta.expiresAt > now ? cachedMeta : null;
+    const fastCid = cid ?? validMeta?.cid;
+    if (fastCid) {
+      const fastCacheKey = `${bvid}:${fastCid}:${tier}`;
+      const cached = this.audioStreamCache.get(fastCacheKey);
+      if (cached && cached.expiresAt > now && cached.candidateUrls.length > 0) {
+        return {
+          candidateUrls: cached.candidateUrls,
+          mimeType: cached.mimeType,
+          fileType: cached.fileType,
+          audioId: cached.audioId,
+          muxedPreview: cached.muxedPreview,
+          cid: fastCid,
+          cacheKey: fastCacheKey,
+          fromCache: true
+        };
+      }
+    }
+
+    let resolvedCid = fastCid;
+    let targetAid = validMeta?.aid;
+    if (!resolvedCid || targetAid === undefined) {
+      let viewData = null;
+      try {
+        viewData = await this.client.getVideoView(bvid);
+      } catch {
+        viewData = null;
+      }
+      const firstPageCid = viewData?.pages?.[0]?.cid;
+      resolvedCid = cid ?? firstPageCid ?? (await this.resolveFirstCid(bvid));
+      targetAid = viewData?.aid ? Number(viewData.aid) : targetAid;
+      if (firstPageCid || targetAid !== undefined) {
+        this.pruneVideoMetaCache(now);
+        this.videoMetaCache.set(bvid, {
+          cid: firstPageCid ?? resolvedCid,
+          aid: targetAid,
+          expiresAt: now + 30 * 60 * 1000
+        });
+      }
+    }
     const cacheKey = `${bvid}:${resolvedCid}:${tier}`;
 
     const cached = this.audioStreamCache.get(cacheKey);

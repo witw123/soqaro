@@ -138,6 +138,33 @@ export function installBrowserMediaSessionActionHandlers(
 
 let lastTrackNotifiedId = "";
 
+type MediaSessionSyncCache = {
+  metadataKey: string | null;
+  playbackState: MediaSessionPlaybackState | null;
+  lastPositionSyncAtMs: number;
+  lastPositionSec: number | null;
+  lastDurationSec: number | null;
+};
+
+const mediaSessionSyncCaches = new WeakMap<BrowserMediaSession, MediaSessionSyncCache>();
+const POSITION_STATE_SYNC_INTERVAL_MS = 1_000;
+const POSITION_JUMP_THRESHOLD_SEC = 1.5;
+
+function getSyncCache(mediaSession: BrowserMediaSession): MediaSessionSyncCache {
+  let cache = mediaSessionSyncCaches.get(mediaSession);
+  if (!cache) {
+    cache = {
+      metadataKey: null,
+      playbackState: null,
+      lastPositionSyncAtMs: 0,
+      lastPositionSec: null,
+      lastDurationSec: null
+    };
+    mediaSessionSyncCaches.set(mediaSession, cache);
+  }
+  return cache;
+}
+
 export function syncBrowserMediaSession(input: {
   track: TrackMeta | null | undefined;
   playback: Pick<PlaybackSnapshot, "currentTrackId" | "status" | "positionMs"> | null | undefined;
@@ -162,13 +189,28 @@ export function syncBrowserMediaSession(input: {
 
   if (!mediaSession) return;
 
+  const cache = getSyncCache(mediaSession);
+
   if (!track || !playback?.currentTrackId || playback.currentTrackId !== track.id) {
-    mediaSession.metadata = null;
-    mediaSession.playbackState = "none";
+    if (cache.metadataKey !== null || mediaSession.metadata !== null) {
+      mediaSession.metadata = null;
+      cache.metadataKey = null;
+    }
+    if (cache.playbackState !== "none") {
+      mediaSession.playbackState = "none";
+      cache.playbackState = "none";
+    }
+    cache.lastPositionSec = null;
+    cache.lastDurationSec = null;
+    cache.lastPositionSyncAtMs = 0;
     return;
   }
 
-  if (typeof MediaMetadata !== "undefined") {
+  const albumName = track.album ?? "音乐房";
+  const nextMetadataKey = `${track.id}|${track.title}|${track.artist}|${albumName}|${track.artworkUrl ?? ""}`;
+  const metadataChanged = cache.metadataKey !== nextMetadataKey;
+
+  if (metadataChanged && typeof MediaMetadata !== "undefined") {
     try {
       const artworkUrl = track.artworkUrl;
       // The library exposes a single artwork URL, so each entry declares the
@@ -184,15 +226,24 @@ export function syncBrowserMediaSession(input: {
       mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        album: track.album ?? "音乐房",
+        album: albumName,
         artwork
       });
+      cache.metadataKey = nextMetadataKey;
     } catch {
       mediaSession.metadata = null;
+      cache.metadataKey = null;
     }
   }
 
-  mediaSession.playbackState = playback.status === "playing" ? "playing" : "paused";
+  const nextPlaybackState: MediaSessionPlaybackState =
+    playback.status === "playing" ? "playing" : "paused";
+  const playbackStateChanged = cache.playbackState !== nextPlaybackState;
+  if (playbackStateChanged) {
+    mediaSession.playbackState = nextPlaybackState;
+    cache.playbackState = nextPlaybackState;
+  }
+
   const duration = track.durationMs / 1000;
   const position = Math.min(
     duration,
@@ -204,10 +255,29 @@ export function syncBrowserMediaSession(input: {
     duration > 0 &&
     Number.isFinite(position)
   ) {
-    try {
-      mediaSession.setPositionState({ duration, position, playbackRate: 1 });
-    } catch {
-      // Position state is optional and rejects invalid or stale timelines.
+    const now = Date.now();
+    const elapsedSec =
+      cache.lastPositionSyncAtMs > 0 ? Math.max(0, (now - cache.lastPositionSyncAtMs) / 1000) : 0;
+    const expectedPositionSec =
+      cache.lastPositionSec !== null
+        ? cache.lastPositionSec + (nextPlaybackState === "playing" ? elapsedSec : 0)
+        : null;
+    const positionJumped =
+      expectedPositionSec === null ||
+      Math.abs(position - expectedPositionSec) >= POSITION_JUMP_THRESHOLD_SEC;
+    const durationChanged =
+      cache.lastDurationSec === null || Math.abs(cache.lastDurationSec - duration) >= 0.5;
+    const intervalElapsed = now - cache.lastPositionSyncAtMs >= POSITION_STATE_SYNC_INTERVAL_MS;
+
+    if (metadataChanged || playbackStateChanged || durationChanged || positionJumped || intervalElapsed) {
+      try {
+        mediaSession.setPositionState({ duration, position, playbackRate: 1 });
+        cache.lastPositionSec = position;
+        cache.lastDurationSec = duration;
+        cache.lastPositionSyncAtMs = now;
+      } catch {
+        // Position state is optional and rejects invalid or stale timelines.
+      }
     }
   }
 }

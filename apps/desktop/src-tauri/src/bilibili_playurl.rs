@@ -99,6 +99,10 @@ impl BilibiliPlaybackRuntime {
         })
     }
 
+    pub fn proxy_port(&self) -> u16 {
+        self.proxy_port
+    }
+
     pub async fn prepare_audio(
         &self,
         bvid: &str,

@@ -33,6 +33,6 @@ Soqaro 每个运行环境仅使用一个本地磁盘根目录，不把音频缓�
 
 - **本地磁盘优先**：个人播放与房间同步播放均优先查找 `.soqaro/cache/audio/` 命中直接播放；若本地缓存文件解码异常，房间播放自动回退一次上游直连并覆盖修复坏缓存。
 - **零服务器流量写盘**：缓存写入严禁经过任何 Soqaro 服务端代理路由（`/v1/...` 或 `useCredentials: true`）：
-  - 桌面端（Tauri）通过原生 `download_direct_native` 直连下载第三方 HTTPS 音源（绕过浏览器 CORS），B 站通过本机 `127.0.0.1` 回环代理拉取写盘；
+  - 桌面端（Tauri）通过原生 `cache_audio_to_local_storage` 在 Rust 侧流式直连写盘（覆盖第三方 HTTPS 音源与本机 `127.0.0.1` B 站回环代理，零 WebView IPC/Base64 拷贝），并延后至 `<audio>` 缓冲稳定后执行；
   - 网页端仅对允许 CORS 的直连源以 `cache: "no-store"` 直接拉取写盘，不落浏览器缓存。
 - **原子提交**：桌面端与安卓端先写入 `<target>.writing-<uuid>` 再重命名提交；网页端通过 File System Access API `createWritable()` 原子提交。

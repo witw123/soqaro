@@ -11,6 +11,28 @@ type StorageReply = {
 
 const chunkSize = 256 * 1024;
 
+function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function decodeBase64Chunk(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const length = binary.length;
+  const bytes = new Uint8Array(new ArrayBuffer(length));
+  for (let index = 0; index < length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function encodeBase64Chunk(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  for (let index = 0; index < bytes.length; index += 8192) {
+    parts.push(String.fromCharCode(...bytes.subarray(index, index + 8192)));
+  }
+  return btoa(parts.join(""));
+}
+
 export function hasNativeStorage(): boolean {
   return isTauriRuntime() || isCapacitorRuntime();
 }
@@ -73,10 +95,14 @@ class NativeFile implements RepositoryFileHandle {
   async getFile(): Promise<File> {
     const entry = (await storage("stat", this.path)).entry!;
     const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let chunkIndex = 0;
     for (let offset = 0; offset < entry.size; offset += chunkSize) {
       const { data } = await storage("read", this.path, { offset, length: chunkSize });
-      const binary = atob(data!);
-      chunks.push(Uint8Array.from(binary, (character) => character.charCodeAt(0)));
+      chunks.push(decodeBase64Chunk(data!));
+      chunkIndex += 1;
+      if (chunkIndex % 2 === 0) {
+        await yieldToMainThread();
+      }
     }
     return new File(chunks, this.name, { lastModified: entry.modified });
   }
@@ -87,15 +113,16 @@ class NativeFile implements RepositoryFileHandle {
     return {
       write: async (data: Blob | string) => {
         const blob = typeof data === "string" ? new Blob([data]) : data;
+        let chunkIndex = 0;
         for (let offset = 0; offset < blob.size; offset += chunkSize) {
           const bytes = new Uint8Array(
             await blob.slice(offset, offset + chunkSize).arrayBuffer()
           );
-          let binary = "";
-          for (let index = 0; index < bytes.length; index += 8192) {
-            binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+          await storage("write", temporary, { offset, data: encodeBase64Chunk(bytes) });
+          chunkIndex += 1;
+          if (chunkIndex % 2 === 0) {
+            await yieldToMainThread();
           }
-          await storage("write", temporary, { offset, data: btoa(binary) });
         }
       },
       close: async () => {

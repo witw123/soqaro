@@ -31,6 +31,6 @@ commands.allow = [
 identifier = "allow-native-download"
 description = "Allow direct native CDN downloads and local Bilibili loopback playback"
 commands.allow = [
-    "download_direct_native",
+    "cache_audio_to_local_storage",
     "prepare_bilibili_audio"
 ]

@@ -40,12 +40,6 @@ type DirectoryPickerWindow = Window & {
   }) => Promise<RepositoryDirectoryHandle>;
 };
 
-type NativeDownloadResponse = {
-  dataBase64: string;
-  contentType: string;
-  contentLength: number;
-};
-
 export type LocalRootStorageState = {
   supported: boolean;
   fixedRoot: boolean;
@@ -143,17 +137,26 @@ function sanitizeCacheTrackId(trackId: string): string {
   return `${sanitized.slice(0, 87)}_${shortStableHash(trackId)}`;
 }
 
+export function buildCachedAudioFilePrefix(
+  provider: string,
+  trackId: string,
+  quality: ProviderAudioQuality
+): string {
+  const safeProvider = provider.replace(/[^a-z0-9_-]/gi, "_");
+  const safeId = sanitizeCacheTrackId(trackId);
+  const safeQuality = quality.replace(/[^a-z0-9_-]/gi, "_");
+  return `${safeProvider}_${safeId}_${safeQuality}`;
+}
+
 export function buildCachedAudioFileName(
   provider: string,
   trackId: string,
   quality: ProviderAudioQuality,
   mimeType?: string | null
 ): string {
-  const safeProvider = provider.replace(/[^a-z0-9_-]/gi, "_");
-  const safeId = sanitizeCacheTrackId(trackId);
-  const safeQuality = quality.replace(/[^a-z0-9_-]/gi, "_");
+  const prefix = buildCachedAudioFilePrefix(provider, trackId, quality);
   const ext = inferAudioExtensionFromMime(mimeType);
-  return `${safeProvider}_${safeId}_${safeQuality}.${ext}`;
+  return `${prefix}.${ext}`;
 }
 
 export function isDirectCacheEligibleUrl(url: string, useCredentials: boolean): boolean {
@@ -791,15 +794,6 @@ export async function writeCachedTrackAudioBlob(input: {
   }
 }
 
-function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
 async function fetchDirectAudioBlobWithoutServerProxy(input: {
   url: string;
   mimeType?: string | null;
@@ -807,31 +801,7 @@ async function fetchDirectAudioBlobWithoutServerProxy(input: {
 }): Promise<{ blob: Blob; mimeType: string | null } | null> {
   if (input.signal?.aborted) return null;
 
-  // On Tauri desktop, download third-party HTTPS CDN streams via native Rust reqwest
-  // so CORS is bypassed locally without routing any bytes through the Soqaro server.
-  if (isTauriRuntime() && input.url.startsWith("https://")) {
-    const downloaded = await invokeTauri<NativeDownloadResponse>("download_direct_native", {
-      url: input.url,
-      concurrentParts: 1
-    });
-    if (input.signal?.aborted) return null;
-    if (
-      !downloaded?.dataBase64 ||
-      downloaded.contentLength <= 0 ||
-      downloaded.contentLength > MAX_CACHED_AUDIO_BYTES
-    ) {
-      return null;
-    }
-    const bytes = decodeBase64ToBytes(downloaded.dataBase64);
-    const mimeType = input.mimeType ?? (downloaded.contentType || null);
-    return {
-      blob: new Blob([bytes], { type: mimeType ?? "application/octet-stream" }),
-      mimeType
-    };
-  }
-
-  // On desktop loopback (e.g. local Bilibili proxy) or Web direct CDN URLs,
-  // fetch directly from the source with `cache: "no-store"` so browser HTTP cache is bypassed.
+  // Fetch directly from the upstream CDN with `cache: "no-store"` so browser HTTP cache is bypassed.
   const res = await fetch(input.url, {
     mode: "cors",
     credentials: "omit",
@@ -849,6 +819,93 @@ async function fetchDirectAudioBlobWithoutServerProxy(input: {
     blob,
     mimeType: input.mimeType ?? res.headers.get("content-type")
   };
+}
+
+const MIN_BUFFER_AHEAD_BEFORE_CACHE_SEC = 15;
+const FALLBACK_CACHE_DEFER_MS = 4_000;
+
+function hasComfortableAudioBuffer(audio: HTMLAudioElement): boolean {
+  if (audio.readyState >= 4) return true;
+  if (audio.readyState < 3) return false;
+  const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+  for (let i = 0; i < audio.buffered.length; i += 1) {
+    const start = audio.buffered.start(i);
+    const end = audio.buffered.end(i);
+    if (current >= start - 0.5 && current <= end + 0.5) {
+      if (end - current >= MIN_BUFFER_AHEAD_BEFORE_CACHE_SEC) return true;
+      if (duration > 0 && end >= duration - 1) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Defers background full-file disk caching until `<audio>` has comfortably buffered
+ * ahead, preventing download bandwidth contention and startup stutter.
+ */
+export function scheduleDeferredAudioCache(
+  audio: HTMLAudioElement,
+  runCache: () => void,
+  signal: AbortSignal
+): void {
+  if (signal.aborted) return;
+
+  let triggered = false;
+  let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanup = () => {
+    audio.removeEventListener("canplaythrough", handleCheck);
+    audio.removeEventListener("progress", handleCheck);
+    audio.removeEventListener("timeupdate", handleCheck);
+    signal.removeEventListener("abort", cleanup);
+    if (fallbackTimer !== null) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+  };
+
+  const trigger = () => {
+    if (triggered || signal.aborted) return;
+    triggered = true;
+    cleanup();
+    runCache();
+  };
+
+  const handleCheck = () => {
+    if (signal.aborted) {
+      cleanup();
+      return;
+    }
+    if (hasComfortableAudioBuffer(audio)) {
+      trigger();
+    }
+  };
+
+  if (hasComfortableAudioBuffer(audio)) {
+    fallbackTimer = setTimeout(trigger, 500);
+    signal.addEventListener("abort", cleanup, { once: true });
+    return;
+  }
+
+  audio.addEventListener("canplaythrough", handleCheck);
+  audio.addEventListener("progress", handleCheck);
+  audio.addEventListener("timeupdate", handleCheck);
+  signal.addEventListener("abort", cleanup, { once: true });
+
+  fallbackTimer = setTimeout(() => {
+    if (!signal.aborted && audio.readyState >= 3 && !audio.paused) {
+      trigger();
+    } else if (!signal.aborted) {
+      fallbackTimer = setTimeout(() => {
+        if (!signal.aborted && audio.readyState >= 2) {
+          trigger();
+        } else {
+          cleanup();
+        }
+      }, FALLBACK_CACHE_DEFER_MS);
+    }
+  }, FALLBACK_CACHE_DEFER_MS);
 }
 
 const inFlightCacheWrites = new Map<string, Promise<boolean>>();
@@ -875,6 +932,32 @@ export async function cacheDirectStreamToLocalRoot(input: {
   }
 
   const writePromise = (async () => {
+    if (input.signal?.aborted) return false;
+
+    // On Tauri desktop, stream directly from upstream (or local Bilibili loopback)
+    // to `<app_root>/.soqaro/cache/audio/` inside Rust with zero IPC payload and
+    // zero JS main-thread Base64 overhead.
+    if (isTauriRuntime()) {
+      if (!input.overwrite) {
+        const existing = await readCachedTrackAudioFile(input.provider, input.trackId, input.quality);
+        if (existing) return true;
+      }
+      if (input.signal?.aborted) return false;
+      try {
+        const written = await invokeTauri<boolean>("cache_audio_to_local_storage", {
+          url: input.url,
+          filePrefix: buildCachedAudioFilePrefix(input.provider, input.trackId, input.quality),
+          mimeType: input.mimeType ?? null
+        });
+        if (written && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(localRootStorageChangedEvent));
+        }
+        return Boolean(written);
+      } catch {
+        return false;
+      }
+    }
+
     // Skip if no writable local root directory is currently authorized.
     const root = await getActiveRootDirectory();
     if (!root) return false;

@@ -232,14 +232,22 @@ fn position_lyrics_window(window: &tauri::WebviewWindow) {
 }
 
 #[command]
-async fn download_direct_native(
+async fn cache_audio_to_local_storage(
     caller: tauri::WebviewWindow,
+    runtime: tauri::State<'_, BilibiliRuntimeSlot>,
     url: String,
-    headers: Option<std::collections::HashMap<String, String>>,
-    concurrent_parts: Option<usize>,
-) -> Result<native_downloader::NativeDownloadResponse, String> {
+    file_prefix: String,
+    mime_type: Option<String>,
+) -> Result<bool, String> {
     url_guard::validate_trusted_caller(&caller)?;
-    native_downloader::download_direct_native(url, headers, concurrent_parts).await
+    let allowed_loopback_port = runtime.0.as_ref().map(|rt| rt.proxy_port());
+    native_downloader::cache_audio_to_local_storage(
+        url,
+        file_prefix,
+        mime_type,
+        allowed_loopback_port,
+    )
+    .await
 }
 
 struct BilibiliRuntimeSlot(Option<Arc<bilibili_playurl::BilibiliPlaybackRuntime>>);
@@ -311,7 +319,7 @@ pub fn run() {
             set_ui_zoom,
             focus_main_window,
             open_external_url,
-            download_direct_native,
+            cache_audio_to_local_storage,
             prepare_bilibili_audio
         ])
         .setup(|app| {

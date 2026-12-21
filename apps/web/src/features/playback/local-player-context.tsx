@@ -26,7 +26,10 @@ import {
   updateAppSettings
 } from "@/features/settings/settings-store";
 import { applyAudioSource } from "@/lib/network/soqaro-api";
-import { cacheDirectStreamToLocalRoot } from "@/features/library/local-root-storage";
+import {
+  cacheDirectStreamToLocalRoot,
+  scheduleDeferredAudioCache
+} from "@/features/library/local-root-storage";
 import { fetchProviderLyricsCached } from "./lyrics";
 import {
   buildLocalPlaybackSnapshot,
@@ -363,15 +366,23 @@ export function LocalPlayerProvider({ children, active }: { children: ReactNode;
       if (!mediaSource.cacheHit && !record.localRelativePath) {
         const cacheController = new AbortController();
         cacheAbortRef.current = cacheController;
-        void cacheDirectStreamToLocalRoot({
-          provider: record.provider,
-          trackId: record.providerTrackId,
-          quality,
-          url: mediaSource.url,
-          useCredentials: mediaSource.useCredentials,
-          mimeType: mediaSource.mimeType,
-          signal: cacheController.signal
-        });
+        const cacheRecord = record;
+        const cacheSource = mediaSource;
+        scheduleDeferredAudioCache(
+          audio,
+          () => {
+            void cacheDirectStreamToLocalRoot({
+              provider: cacheRecord.provider,
+              trackId: cacheRecord.providerTrackId,
+              quality,
+              url: cacheSource.url,
+              useCredentials: cacheSource.useCredentials,
+              mimeType: cacheSource.mimeType,
+              signal: cacheController.signal
+            });
+          },
+          cacheController.signal
+        );
       }
 
       // Fetch lyrics lazily in the background when missing.

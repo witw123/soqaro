@@ -146,4 +146,23 @@ describe("AlistController", () => {
       })
     );
   });
+
+  it("accepts cache-busting retry query parameter r on audio stream requests", async () => {
+    jest.spyOn(providerStream, "pipeWebStreamToResponse").mockResolvedValue(undefined);
+    const { controller, service } = createController();
+    const { res } = createResponse();
+
+    await controller.streamAudio(
+      undefined,
+      { url: "https://alist.example.com/a.mp3", r: "2" },
+      "bytes=0-511",
+      createRequest(),
+      res
+    );
+
+    expect(service.fetchAudioStream).toHaveBeenCalledWith(
+      "https://alist.example.com/a.mp3",
+      "bytes=0-511"
+    );
+  });
 });

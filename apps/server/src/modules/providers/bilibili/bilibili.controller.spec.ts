@@ -203,6 +203,28 @@ describe("BilibiliController", () => {
     expect(pipeSpy).not.toHaveBeenCalled();
   });
 
+  it("accepts cache-busting retry query parameter r on audio stream requests", async () => {
+    jest.spyOn(providerStream, "pipeWebStreamToResponse").mockResolvedValue(undefined);
+    const { controller, service } = createController();
+    const { res } = createResponse();
+
+    await controller.getAudioStream(
+      "BV197Yw65E4p:42354607695",
+      { quality: "lossless", r: "1" },
+      "valid-token",
+      "bytes=0-1023",
+      createRequest(),
+      res
+    );
+
+    expect(service.openAudioStream).toHaveBeenCalledWith(
+      "BV197Yw65E4p",
+      42354607695,
+      "lossless",
+      "bytes=0-1023"
+    );
+  });
+
   it("tags upstream audio stream failures with BILIBILI_UNAVAILABLE and preserves 404s", async () => {
     const { controller, service } = createController();
     const { res } = createResponse();

@@ -121,7 +121,21 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
   } = options;
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [streamError, setStreamError] = useState<RoomStreamError | null>(null);
-  const [retryNonce, setRetryNonce] = useState(0);
+  const activeTrackId = currentTrack?.id ?? null;
+  const activeSourceType = currentTrack?.sourceType ?? null;
+  const activeSourceRefId = currentTrack?.sourceRef?.trackId ?? null;
+  const activeMediaEpoch = playback?.mediaEpoch ?? null;
+  const sourceIdentityKey = active && activeTrackId && activeMediaEpoch !== null
+    ? `${activeTrackId}|${activeSourceType ?? ""}|${activeSourceRefId ?? ""}|${activeMediaEpoch}|${preferredQuality}`
+    : "";
+  const sourceIdentityKeyRef = useRef(sourceIdentityKey);
+  sourceIdentityKeyRef.current = sourceIdentityKey;
+  const [retryState, setRetryState] = useState<{ key: string; nonce: number }>({
+    key: "",
+    nonce: 0
+  });
+  const retryNonce =
+    sourceIdentityKey && retryState.key === sourceIdentityKey ? retryState.nonce : 0;
 
   const loadedSourceKeyRef = useRef<string | null>(null);
   const playbackRef = useRef(playback);
@@ -164,7 +178,12 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
   const retryPlayback = useCallback(() => {
     setStreamError(null);
     loadedSourceKeyRef.current = null;
-    setRetryNonce((value) => value + 1);
+    const currentKey = sourceIdentityKeyRef.current;
+    if (!currentKey) return;
+    setRetryState((prev) => ({
+      key: currentKey,
+      nonce: prev.key === currentKey ? prev.nonce + 1 : 1
+    }));
   }, []);
 
   const computeTargetPositionSec = useCallback(() => {
@@ -264,11 +283,6 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     if (!audio || !active) return;
     audio.volume = Math.max(0, Math.min(1, volume));
   }, [active, audioRef, volume]);
-
-  const activeTrackId = currentTrack?.id ?? null;
-  const activeSourceType = currentTrack?.sourceType ?? null;
-  const activeSourceRefId = currentTrack?.sourceRef?.trackId ?? null;
-  const activeMediaEpoch = playback?.mediaEpoch ?? null;
 
   // Resolve and load upstream direct audio source whenever track, mediaEpoch, quality, or retry changes.
   useEffect(() => {

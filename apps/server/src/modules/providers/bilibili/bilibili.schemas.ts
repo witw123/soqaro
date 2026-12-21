@@ -12,7 +12,8 @@ export const bilibiliSearchQuerySchema = z
 export const bilibiliResolveAudioQuerySchema = z
   .object({
     cid: z.coerce.number().int().positive().optional(),
-    quality: z.enum(["standard", "high", "exhigh", "lossless", "hires"]).optional()
+    quality: z.enum(["standard", "high", "exhigh", "lossless", "hires"]).optional(),
+    r: z.string().trim().max(32).optional()
   })
   .strict();
 

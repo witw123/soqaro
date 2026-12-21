@@ -111,18 +111,27 @@ export function useRoomProviderAuthGuard(options: {
   const [focusedProvider, setFocusedProvider] = useState<RoomLoginProvider | null>(null);
   const promptedKeysRef = useRef<Set<string>>(new Set());
   const authErrorPromptedRef = useRef<string | null>(null);
-  const prevConnectedRef = useRef<Record<RoomLoginProvider, boolean>>({
-    netease: false,
-    qqmusic: false
+  const prevConnectedRef = useRef<Record<RoomLoginProvider, boolean | null>>({
+    netease: null,
+    qqmusic: null
   });
   const onRetryPlaybackRef = useRef(onRetryPlayback);
   onRetryPlaybackRef.current = onRetryPlayback;
+  const currentTrackSourceType = useMemo(() => {
+    const currentTrackId = roomSnapshot?.room.playback.currentTrackId;
+    if (!currentTrackId || !roomSnapshot) return null;
+    return roomSnapshot.tracks.find((item) => item.id === currentTrackId)?.sourceType ?? null;
+  }, [roomSnapshot]);
 
-  // Reset modal when leaving or switching rooms.
+  // Reset modal and initial account baseline when leaving or switching rooms.
   useEffect(() => {
     setModalOpen(false);
     setFocusedProvider(null);
     authErrorPromptedRef.current = null;
+    prevConnectedRef.current = {
+      netease: null,
+      qqmusic: null
+    };
   }, [roomId]);
 
   // If direct audio resolution fails with an auth/expired error, refresh cached account state
@@ -177,32 +186,42 @@ export function useRoomProviderAuthGuard(options: {
     }
   }, [modalOpen, missingProviders.length]);
 
-  // Watch account connection transitions and immediately retry room playback when bound.
+  // Watch genuine account connection transitions (fetched disconnected -> connected)
+  // and immediately retry room playback only when the active track/error uses that provider.
   useEffect(() => {
-    const neteaseConnected = Boolean(neteaseAccount.data?.connected);
-    const qqmusicConnected = Boolean(qqmusicAccount.data?.connected);
+    if (!roomId) return;
     const prev = prevConnectedRef.current;
 
-    const neteaseJustConnected = !prev.netease && neteaseConnected;
-    const qqmusicJustConnected = !prev.qqmusic && qqmusicConnected;
+    let neteaseJustConnected = false;
+    if (neteaseFetched) {
+      neteaseJustConnected = prev.netease === false && neteaseConnected;
+      prev.netease = neteaseConnected;
+    }
 
-    prevConnectedRef.current = {
-      netease: neteaseConnected,
-      qqmusic: qqmusicConnected
-    };
+    let qqmusicJustConnected = false;
+    if (qqmusicFetched) {
+      qqmusicJustConnected = prev.qqmusic === false && qqmusicConnected;
+      prev.qqmusic = qqmusicConnected;
+    }
 
-    if (!roomId) return;
-    if (
-      (neteaseJustConnected && requiredProviders.includes("netease")) ||
-      (qqmusicJustConnected && requiredProviders.includes("qqmusic"))
-    ) {
+    const shouldRetryNetease =
+      neteaseJustConnected &&
+      (currentTrackSourceType === "netease" || streamErrorLoginProvider === "netease");
+    const shouldRetryQqMusic =
+      qqmusicJustConnected &&
+      (currentTrackSourceType === "qqmusic" || streamErrorLoginProvider === "qqmusic");
+
+    if (shouldRetryNetease || shouldRetryQqMusic) {
       onRetryPlaybackRef.current();
     }
   }, [
-    neteaseAccount.data?.connected,
-    qqmusicAccount.data?.connected,
-    requiredProviders,
-    roomId
+    currentTrackSourceType,
+    neteaseConnected,
+    neteaseFetched,
+    qqmusicConnected,
+    qqmusicFetched,
+    roomId,
+    streamErrorLoginProvider
   ]);
 
   const openLoginModal = useCallback(

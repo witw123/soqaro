@@ -64,6 +64,7 @@ export const alistGetFileBodySchema = z
 
 export const alistStreamQuerySchema = z
   .object({
-    url: alistUrlSchema
+    url: alistUrlSchema,
+    r: z.string().trim().max(32).optional()
   })
   .strict();

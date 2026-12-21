@@ -36,23 +36,23 @@
 
 ## 客户端下载
 
-当前稳定版本：**[Soqaro v1.0.1](https://github.com/witw123/soqaro/releases/tag/v1.0.1)**（支持桌面端与应用内自动更新）
+当前稳定版本：**[Soqaro v1.0.2](https://github.com/witw123/soqaro/releases/tag/v1.0.2)**（支持桌面端与应用内自动更新）
 
 | 平台 | 架构 | 安装包格式 | 下载链接 | 原生特性 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Windows** | x64 | NSIS 安装包 (`.exe`) | [Soqaro_1.0.1_x64-setup.exe](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_x64-setup.exe) | 系统媒体控制 (SMTC) 与桌面悬浮歌词 |
-| **Windows** | x64 | WiX 安装包 (`.msi`) | [Soqaro_1.0.1_x64_en-US.msi](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_x64_en-US.msi) | 静默安装与企业环境分发 |
-| **macOS** | Universal | DMG 镜像 (`.dmg`) | [Soqaro_1.0.1_universal.dmg](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_universal.dmg) | 原生双架构支持 Apple Silicon 与 Intel |
-| **Linux** | x86_64 | AppImage | [Soqaro_1.0.1_amd64.AppImage](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_amd64.AppImage) | 免安装便携运行，支持 MPRIS |
-| **Linux** | x86_64 | Debian (`.deb`) / RPM (`.rpm`) | [.deb](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_amd64.deb) / [.rpm](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-1.0.1-1.x86_64.rpm) | 适配 Ubuntu / Debian / Fedora / RHEL 等发行版 |
-| **Android** | Universal | APK 安装包 (`.apk`) | [Soqaro-Android-v1.0.1.apk](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-Android-v1.0.1.apk) | 原生 MediaSession、前台服务保活与内置更新 |
+| **Windows** | x64 | NSIS 安装包 (`.exe`) | [Soqaro_1.0.2_x64-setup.exe](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_x64-setup.exe) | 系统媒体控制 (SMTC) 与桌面悬浮歌词 |
+| **Windows** | x64 | WiX 安装包 (`.msi`) | [Soqaro_1.0.2_x64_en-US.msi](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_x64_en-US.msi) | 静默安装与企业环境分发 |
+| **macOS** | Universal | DMG 镜像 (`.dmg`) | [Soqaro_1.0.2_universal.dmg](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_universal.dmg) | 原生双架构支持 Apple Silicon 与 Intel |
+| **Linux** | x86_64 | AppImage | [Soqaro_1.0.2_amd64.AppImage](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_amd64.AppImage) | 免安装便携运行，支持 MPRIS |
+| **Linux** | x86_64 | Debian (`.deb`) / RPM (`.rpm`) | [.deb](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_amd64.deb) / [.rpm](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-1.0.2-1.x86_64.rpm) | 适配 Ubuntu / Debian / Fedora / RHEL 等发行版 |
+| **Android** | Universal | APK 安装包 (`.apk`) | [Soqaro-Android-v1.0.2.apk](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-Android-v1.0.2.apk) | 原生 MediaSession、前台服务保活与内置更新 |
 | **Web / PWA** | 全平台浏览器 | 在线应用 | [https://soqaro.witw.top/app](https://soqaro.witw.top/app) | 即开即用，支持安装为桌面 / 移动 PWA |
 
 <details>
 <summary>各平台首次安装与运行说明</summary>
 
 - **macOS**：首次打开如遇 Gatekeeper 拦截提示，可在终端执行 `sudo xattr -cr /Applications/Soqaro.app` 后重新打开。
-- **Linux AppImage**：运行前需赋予可执行权限：`chmod +x Soqaro_1.0.1_amd64.AppImage`。
+- **Linux AppImage**：运行前需赋予可执行权限：`chmod +x Soqaro_1.0.2_amd64.AppImage`。
 - **Android**：Release APK 使用正式签名打包，首次安装请根据系统弹窗授予“安装未知应用”权限；后续更新可在应用内直接下载拉起安装器。
 - **桌面端自动更新**：应用内更新校验包（含 `Soqaro_universal.app.tar.gz` 等签名产物）由发布流水线自动产出 `latest.json`。
 

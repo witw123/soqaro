@@ -1,6 +1,6 @@
 [package]
 name = "soqaro-desktop"
-version = "1.0.1"
+version = "1.0.2"
 description = "Soqaro Desktop Shell"
 authors = ["Soqaro Team"]
 edition = "2021"

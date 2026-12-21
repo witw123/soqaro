@@ -38,23 +38,23 @@ Millisecond-level synchronized playback powered by WebRTC RTP Opus and a Segment
 
 ## Downloads
 
-Current stable release: **[Soqaro v1.0.1](https://github.com/witw123/soqaro/releases/tag/v1.0.1)** (With in-app auto-update support)
+Current stable release: **[Soqaro v1.0.2](https://github.com/witw123/soqaro/releases/tag/v1.0.2)** (With in-app auto-update support)
 
 | Platform | Architecture | Package | Direct Link | Highlights |
 | :--- | :--- | :--- | :--- | :--- |
-| **Windows** | x64 | NSIS Installer (`.exe`) | [Soqaro_1.0.1_x64-setup.exe](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_x64-setup.exe) | Windows SMTC integration and floating lyrics |
-| **Windows** | x64 | WiX Installer (`.msi`) | [Soqaro_1.0.1_x64_en-US.msi](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_x64_en-US.msi) | Silent installation and enterprise deployment |
-| **macOS** | Universal | DMG Image (`.dmg`) | [Soqaro_1.0.1_universal.dmg](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_universal.dmg) | Universal binary for Apple Silicon and Intel |
-| **Linux** | x86_64 | AppImage | [Soqaro_1.0.1_amd64.AppImage](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_amd64.AppImage) | Portable standalone binary with MPRIS |
-| **Linux** | x86_64 | Debian (`.deb`) / RPM (`.rpm`) | [.deb](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.1_amd64.deb) / [.rpm](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-1.0.1-1.x86_64.rpm) | Ubuntu, Debian, Fedora, RHEL, openSUSE |
-| **Android** | Universal | APK Package (`.apk`) | [Soqaro-Android-v1.0.1.apk](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-Android-v1.0.1.apk) | Native MediaSession, foreground service, in-app APK updater |
+| **Windows** | x64 | NSIS Installer (`.exe`) | [Soqaro_1.0.2_x64-setup.exe](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_x64-setup.exe) | Windows SMTC integration and floating lyrics |
+| **Windows** | x64 | WiX Installer (`.msi`) | [Soqaro_1.0.2_x64_en-US.msi](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_x64_en-US.msi) | Silent installation and enterprise deployment |
+| **macOS** | Universal | DMG Image (`.dmg`) | [Soqaro_1.0.2_universal.dmg](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_universal.dmg) | Universal binary for Apple Silicon and Intel |
+| **Linux** | x86_64 | AppImage | [Soqaro_1.0.2_amd64.AppImage](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_amd64.AppImage) | Portable standalone binary with MPRIS |
+| **Linux** | x86_64 | Debian (`.deb`) / RPM (`.rpm`) | [.deb](https://github.com/witw123/soqaro/releases/latest/download/Soqaro_1.0.2_amd64.deb) / [.rpm](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-1.0.2-1.x86_64.rpm) | Ubuntu, Debian, Fedora, RHEL, openSUSE |
+| **Android** | Universal | APK Package (`.apk`) | [Soqaro-Android-v1.0.2.apk](https://github.com/witw123/soqaro/releases/latest/download/Soqaro-Android-v1.0.2.apk) | Native MediaSession, foreground service, in-app APK updater |
 | **Web / PWA** | Modern Browsers | Live App | [https://soqaro.witw.top/app](https://soqaro.witw.top/app) | Installable PWA across desktop and mobile browsers |
 
 <details>
 <summary>Platform Installation Notes</summary>
 
 - **macOS**: If Gatekeeper blocks first launch, run `sudo xattr -cr /Applications/Soqaro.app` in Terminal.
-- **Linux AppImage**: Make executable before launching: `chmod +x Soqaro_1.0.1_amd64.AppImage`.
+- **Linux AppImage**: Make executable before launching: `chmod +x Soqaro_1.0.2_amd64.AppImage`.
 - **Android**: Release APKs are signed with the release upload key. Grant "Install unknown apps" permission when prompted on first install; subsequent releases can be downloaded and installed in-app.
 - **Desktop Auto-Updater**: Signed updater archives (including `Soqaro_universal.app.tar.gz`) and `latest.json` metadata are generated automatically by the release workflow.
 

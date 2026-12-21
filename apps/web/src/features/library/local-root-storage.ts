@@ -32,17 +32,7 @@ const AUDIO_FILE_EXTENSIONS = new Set([
   "webm"
 ]);
 
-const OTHER_FILE_PREFIXES = [
-  ".soqaro/library/artwork/",
-  ".soqaro/library/lyrics/",
-  ".soqaro/cache/artwork/",
-  ".soqaro/cache/previews/"
-];
-
-const MANAGED_SAVED_AUDIO_PREFIXES = [
-  ".soqaro/library/audio/",
-  ".soqaro/library/sources/"
-];
+const CACHE_AUDIO_PREFIX = ".soqaro/cache/audio/";
 
 type DirectoryPickerWindow = Window & {
   showDirectoryPicker?: (options?: {
@@ -70,9 +60,7 @@ export type LocalStorageBucketStats = {
 
 export type LocalRootStorageStats = {
   cache: LocalStorageBucketStats;
-  saved: LocalStorageBucketStats;
-  other: LocalStorageBucketStats;
-  external: LocalStorageBucketStats;
+  local: LocalStorageBucketStats;
 };
 
 export type LocalRootCleanResult = {
@@ -124,8 +112,7 @@ export function parseAudioFileNameMetadata(fileName: string): {
   artist: string;
 } {
   const withoutExt = fileName.replace(/\.[^.]+$/, "").trim();
-  const cleaned = withoutExt.replace(/\s*\[[a-f0-9]{6,16}\]$/i, "").trim();
-  const dashSplit = cleaned.split(/\s+-\s+/);
+  const dashSplit = withoutExt.split(/\s+-\s+/);
   if (dashSplit.length >= 2) {
     const artist = dashSplit[0]!.trim();
     const title = dashSplit.slice(1).join(" - ").trim();
@@ -134,7 +121,7 @@ export function parseAudioFileNameMetadata(fileName: string): {
     }
   }
   return {
-    title: cleaned || fileName,
+    title: withoutExt || fileName,
     artist: "本地歌曲"
   };
 }
@@ -221,23 +208,20 @@ export function isDirectCacheEligibleUrl(url: string, useCredentials: boolean): 
 
 export function classifyLocalRootRelativePath(
   relativePath: string
-): "cache" | "saved" | "other" | "external" | null {
+): "cache" | "local" | null {
   const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!normalized) return null;
-  if (OTHER_FILE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
-    return "other";
+  if (normalized.startsWith(CACHE_AUDIO_PREFIX)) {
+    const rest = normalized.slice(CACHE_AUDIO_PREFIX.length);
+    if (!rest || rest.includes("/")) return null;
+    return isSupportedAudioFileName(rest) ? "cache" : null;
   }
-  if (normalized.startsWith(".soqaro/cache/")) {
-    return "cache";
-  }
-  if (MANAGED_SAVED_AUDIO_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
-    return "saved";
-  }
+  // Ignore all other paths under `.soqaro/` — no legacy repository/library compatibility.
   if (normalized.startsWith(".soqaro/")) {
     return null;
   }
   const fileName = normalized.split("/").pop() ?? normalized;
-  return isSupportedAudioFileName(fileName) ? "external" : null;
+  return isSupportedAudioFileName(fileName) ? "local" : null;
 }
 
 function openHandleDb(): Promise<IDBDatabase> {
@@ -500,9 +484,7 @@ export async function getLocalRootStorageStats(
 ): Promise<LocalRootStorageStats> {
   const stats: LocalRootStorageStats = {
     cache: { fileCount: 0, bytes: 0 },
-    saved: { fileCount: 0, bytes: 0 },
-    other: { fileCount: 0, bytes: 0 },
-    external: { fileCount: 0, bytes: 0 }
+    local: { fileCount: 0, bytes: 0 }
   };
 
   const root = await getActiveRootDirectory();
@@ -557,90 +539,15 @@ export async function clearLocalRootAudioCache(): Promise<LocalRootCleanResult> 
     throw new Error("需要本地目录写入权限才能清理缓存。");
   }
 
-  let deletedEntryCount = 0;
-  let failedEntryCount = 0;
-  const cacheDir = await ensureSubdirectory(root.handle, [REPOSITORY_DIR, "cache"], false);
-  if (cacheDir && typeof cacheDir.values === "function") {
-    const names: string[] = [];
-    for await (const entry of cacheDir.values()) {
-      // Preserve artwork/previews which belong to the `other` category.
-      if (entry.name === "artwork" || entry.name === "previews") continue;
-      names.push(entry.name);
-    }
-    for (const name of names) {
-      try {
-        await cacheDir.removeEntry(name, { recursive: true });
-        deletedEntryCount += 1;
-      } catch {
-        failedEntryCount += 1;
-      }
-    }
-  }
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(localRootStorageChangedEvent));
-  }
-  return { deletedEntryCount, failedEntryCount };
-}
-
-export async function clearLocalRootSavedAudio(): Promise<LocalRootCleanResult> {
-  const root = await getActiveRootDirectory();
-  if (!root) return { deletedEntryCount: 0, failedEntryCount: 0 };
-  if (!(await requestHandlePermission(root.handle, "readwrite"))) {
-    throw new Error("需要本地目录写入权限才能清理本地歌曲。");
-  }
-
-  let deletedEntryCount = 0;
-  let failedEntryCount = 0;
-
-  // Only remove Soqaro-managed audio files inside `.soqaro/library/*`.
-  // User-owned audio files placed directly in the selected root directory are never deleted.
-  const managedPaths: ReadonlyArray<readonly string[]> = [
-    [REPOSITORY_DIR, "library", "audio"],
-    [REPOSITORY_DIR, "library", "sources"]
-  ];
-
-  for (const segments of managedPaths) {
-    const dir = await ensureSubdirectory(root.handle, segments, false);
-    if (!dir) continue;
-    const managedResult = await clearDirectoryChildren(dir);
-    deletedEntryCount += managedResult.deletedEntryCount;
-    failedEntryCount += managedResult.failedEntryCount;
-  }
+  const cacheAudioDir = await ensureSubdirectory(root.handle, CACHE_AUDIO_SEGMENTS, false);
+  const result = cacheAudioDir
+    ? await clearDirectoryChildren(cacheAudioDir)
+    : { deletedEntryCount: 0, failedEntryCount: 0 };
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(localRootStorageChangedEvent));
   }
-  return { deletedEntryCount, failedEntryCount };
-}
-
-export async function clearLocalRootOtherFiles(): Promise<LocalRootCleanResult> {
-  const root = await getActiveRootDirectory();
-  if (!root) return { deletedEntryCount: 0, failedEntryCount: 0 };
-  if (!(await requestHandlePermission(root.handle, "readwrite"))) {
-    throw new Error("需要本地目录写入权限才能清理辅助文件。");
-  }
-
-  const targetPaths: ReadonlyArray<readonly string[]> = [
-    [REPOSITORY_DIR, "library", "artwork"],
-    [REPOSITORY_DIR, "library", "lyrics"],
-    [REPOSITORY_DIR, "cache", "artwork"],
-    [REPOSITORY_DIR, "cache", "previews"]
-  ];
-
-  let deletedEntryCount = 0;
-  let failedEntryCount = 0;
-  for (const segments of targetPaths) {
-    const dir = await ensureSubdirectory(root.handle, segments, false);
-    if (!dir) continue;
-    const res = await clearDirectoryChildren(dir);
-    deletedEntryCount += res.deletedEntryCount;
-    failedEntryCount += res.failedEntryCount;
-  }
-
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(localRootStorageChangedEvent));
-  }
-  return { deletedEntryCount, failedEntryCount };
+  return result;
 }
 
 export async function scanLocalRootTracks(
@@ -656,8 +563,7 @@ export async function scanLocalRootTracks(
     root.handle,
     "",
     async (relativePath, fileHandle) => {
-      const bucket = classifyLocalRootRelativePath(relativePath);
-      if (bucket !== "saved" && bucket !== "external") return;
+      if (classifyLocalRootRelativePath(relativePath) !== "local") return;
       const meta = parseAudioFileNameMetadata(fileHandle.name);
       let modifiedIso = new Date().toISOString();
       try {

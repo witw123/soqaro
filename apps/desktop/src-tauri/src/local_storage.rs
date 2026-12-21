@@ -142,6 +142,6 @@ mod tests {
         assert!(resolve(&root, "../music.mp3").is_err());
         assert!(resolve(&root, "music.mp3").is_err());
         assert!(resolve(&root, ".soqaro/../music.mp3").is_err());
-        assert!(resolve(&root, ".soqaro/library/song.mp3").is_ok());
+        assert!(resolve(&root, ".soqaro/cache/audio/song.mp3").is_ok());
     }
 }

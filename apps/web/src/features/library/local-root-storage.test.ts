@@ -18,27 +18,33 @@ describe("local-root-storage helpers", () => {
   });
 
   it("parses artist and title from local audio file names", () => {
-    expect(parseAudioFileNameMetadata("周杰伦 - 晴天 [a1b2c3d4].flac")).toEqual({
+    expect(parseAudioFileNameMetadata("周杰伦 - 晴天.flac")).toEqual({
       artist: "周杰伦",
       title: "晴天"
     });
-    expect(parseAudioFileNameMetadata("纯音乐 [deadbeef].mp3")).toEqual({
+    expect(parseAudioFileNameMetadata("纯音乐.mp3")).toEqual({
       artist: "本地歌曲",
       title: "纯音乐"
     });
   });
 
-  it("classifies files inside the root directory into cache, saved, external, and other", () => {
+  it("only recognizes .soqaro/cache/audio and user root audio while ignoring all legacy directories", () => {
     expect(classifyLocalRootRelativePath(".soqaro/cache/audio/bilibili_BV1_exhigh.m4a")).toBe("cache");
-    expect(classifyLocalRootRelativePath(".soqaro/cache/legacy.bin")).toBe("cache");
-    expect(classifyLocalRootRelativePath(".soqaro/library/audio/song.flac")).toBe("saved");
-    expect(classifyLocalRootRelativePath(".soqaro/library/sources/ab/abcdef.mp3")).toBe("saved");
-    expect(classifyLocalRootRelativePath("周杰伦 - 稻香.mp3")).toBe("external");
-    expect(classifyLocalRootRelativePath("sub/花海.m4a")).toBe("external");
+    expect(classifyLocalRootRelativePath("周杰伦 - 稻香.mp3")).toBe("local");
+    expect(classifyLocalRootRelativePath("sub/花海.m4a")).toBe("local");
     expect(classifyLocalRootRelativePath("notes.txt")).toBeNull();
-    expect(classifyLocalRootRelativePath(".soqaro/library/artwork/cover.jpg")).toBe("other");
-    expect(classifyLocalRootRelativePath(".soqaro/cache/artwork/cover.webp")).toBe("other");
-    expect(classifyLocalRootRelativePath(".soqaro/library/lyrics/a.lrc")).toBe("other");
+
+    // Legacy directories and files must not be recognized or migrated.
+    expect(classifyLocalRootRelativePath(".soqaro/cache/legacy.bin")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/cache/audio/nested/song.mp3")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/cache/audio/readme.txt")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/cache/artwork/cover.webp")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/cache/previews/a.mp3")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/library/audio/song.flac")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/library/sources/ab/abcdef.mp3")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/library/artwork/cover.jpg")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/library/lyrics/a.lrc")).toBeNull();
+    expect(classifyLocalRootRelativePath(".soqaro/assets/playback/000000.opus")).toBeNull();
     expect(classifyLocalRootRelativePath(".soqaro/repository.json")).toBeNull();
   });
 

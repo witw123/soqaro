@@ -6,8 +6,6 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   chooseLocalRootDirectory,
   clearLocalRootAudioCache,
-  clearLocalRootOtherFiles,
-  clearLocalRootSavedAudio,
   getLocalRootStorageState,
   getLocalRootStorageStats,
   localRootStorageChangedEvent,
@@ -24,21 +22,13 @@ export function LocalStorageManagementCard() {
   const [state, setState] = useState<LocalRootStorageState | null>(null);
   const [cacheBytes, setCacheBytes] = useState(0);
   const [cachedFileCount, setCachedFileCount] = useState(0);
-  const [savedBytes, setSavedBytes] = useState(0);
-  const [savedTrackCount, setSavedTrackCount] = useState(0);
-  const [externalTrackCount, setExternalTrackCount] = useState(0);
-  const [otherBytes, setOtherBytes] = useState(0);
-  const [otherFileCount, setOtherFileCount] = useState(0);
+  const [localBytes, setLocalBytes] = useState(0);
+  const [localTrackCount, setLocalTrackCount] = useState(0);
   const [pendingAction, setPendingAction] = useState<
-    "choose" | "scan" | "authorize" | "clean-cache" | "clean-saved" | "clean-other" | null
+    "choose" | "scan" | "authorize" | "clean-cache" | null
   >(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    description: string;
-    confirmLabel: string;
-    onConfirm: () => Promise<void>;
-  } | null>(null);
+  const [confirmCleanCache, setConfirmCleanCache] = useState(false);
   const pending = pendingAction !== null;
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -50,11 +40,8 @@ export function LocalStorageManagementCard() {
     if (signal?.aborted) return;
     setCachedFileCount(stats.cache.fileCount);
     setCacheBytes(stats.cache.bytes);
-    setSavedTrackCount(stats.saved.fileCount);
-    setSavedBytes(stats.saved.bytes);
-    setExternalTrackCount(stats.external.fileCount);
-    setOtherFileCount(stats.other.fileCount);
-    setOtherBytes(stats.other.bytes);
+    setLocalTrackCount(stats.local.fileCount);
+    setLocalBytes(stats.local.bytes);
     setLoaded(true);
   }, []);
 
@@ -124,89 +111,27 @@ export function LocalStorageManagementCard() {
     }
   };
 
-  const cleanCache = () => {
-    if (pending) return;
-    setConfirmDialog({
-      title: "清理缓存音频",
-      description: "确定清理全部缓存音频吗？本地歌曲和云端歌单不会被删除。",
-      confirmLabel: "清理",
-      onConfirm: async () => {
-        setPendingAction("clean-cache");
-        setMessage(null);
-        try {
-          const result = await clearLocalRootAudioCache();
-          await refresh();
-          setMessage(
-            result.failedEntryCount > 0
-              ? `已清理 ${result.deletedEntryCount} 项缓存，${result.failedEntryCount} 项因权限未能清理。`
-              : result.deletedEntryCount > 0
-                ? `已清理 ${result.deletedEntryCount} 项缓存音频。`
-                : "没有发现缓存音频。"
-          );
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : "清理缓存失败，请重试。");
-        } finally {
-          setPendingAction(null);
-        }
-      }
-    });
+  const executeCleanCache = async () => {
+    setPendingAction("clean-cache");
+    setMessage(null);
+    try {
+      const result = await clearLocalRootAudioCache();
+      await refresh();
+      setMessage(
+        result.failedEntryCount > 0
+          ? `已清理 ${result.deletedEntryCount} 项缓存，${result.failedEntryCount} 项因权限未能清理。`
+          : result.deletedEntryCount > 0
+            ? `已清理 ${result.deletedEntryCount} 项缓存音频。`
+            : "没有发现缓存音频。"
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "清理缓存失败，请重试。");
+    } finally {
+      setPendingAction(null);
+    }
   };
 
-  const cleanSaved = () => {
-    if (pending) return;
-    setConfirmDialog({
-      title: "清理已保存音频",
-      description: "确定删除 .soqaro 目录内已保存的音频文件吗？你放在根目录里的原音乐文件不会被删除。",
-      confirmLabel: "删除",
-      onConfirm: async () => {
-        setPendingAction("clean-saved");
-        setMessage(null);
-        try {
-          const result = await clearLocalRootSavedAudio();
-          await refresh();
-          setMessage(
-            result.failedEntryCount > 0
-              ? `已删除 ${result.deletedEntryCount} 首本地歌曲，${result.failedEntryCount} 首未能删除。`
-              : result.deletedEntryCount > 0
-                ? `已删除 ${result.deletedEntryCount} 首本地歌曲。`
-                : "没有发现 .soqaro 内已保存的音频。"
-          );
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : "清理本地歌曲失败，请重试。");
-        } finally {
-          setPendingAction(null);
-        }
-      }
-    });
-  };
-
-  const cleanOther = () => {
-    if (pending) return;
-    setConfirmDialog({
-      title: "清理其他文件",
-      description: "确定清理封面、歌词和预览辅助文件吗？本地歌曲不会被删除。",
-      confirmLabel: "清理",
-      onConfirm: async () => {
-        setPendingAction("clean-other");
-        setMessage(null);
-        try {
-          const result = await clearLocalRootOtherFiles();
-          await refresh();
-          setMessage(
-            result.failedEntryCount > 0
-              ? `已清理 ${result.deletedEntryCount} 个辅助文件，${result.failedEntryCount} 个未能清理。`
-              : result.deletedEntryCount > 0
-                ? `已清理 ${result.deletedEntryCount} 个辅助文件。`
-                : "没有发现可清理的其他文件。"
-          );
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : "清理其他文件失败，请重试。");
-        } finally {
-          setPendingAction(null);
-        }
-      }
-    });
-  };
+  const showLocalBucket = !state?.fixedRoot;
 
   return (
     <section
@@ -266,59 +191,56 @@ export function LocalStorageManagementCard() {
         </div>
       </div>
 
-      <div className="mt-5 grid gap-3 lg:grid-cols-3">
-        <StorageBucketCard
-          actionLabel="清理缓存"
-          dataTestId="local-storage-cache"
-          description="直链播放与历史缓存音频"
-          disabled={pending || !loaded || state?.permission !== "granted" || cachedFileCount === 0}
-          label="播放缓存"
-          onClean={cleanCache}
-          pending={pendingAction === "clean-cache"}
-          summary={
-            loadFailed
-              ? "无法读取"
-              : loaded
-                ? `${formatBytes(cacheBytes)}（${cachedFileCount} 个文件）`
-                : "读取中…"
-          }
-        />
-        <StorageBucketCard
-          actionLabel="清理已保存音频"
-          dataTestId="local-storage-saved"
-          description={
-            externalTrackCount > 0
-              ? `.soqaro 内音频（另检测到 ${externalTrackCount} 首根目录原文件，清理不会删除原文件）`
-              : ".soqaro 内已保存音频（不删除根目录原文件）"
-          }
-          disabled={pending || !loaded || state?.permission !== "granted" || savedTrackCount === 0}
-          label="本地歌曲"
-          onClean={cleanSaved}
-          pending={pendingAction === "clean-saved"}
-          summary={
-            loadFailed
-              ? "无法读取"
-              : loaded
-                ? `${formatBytes(savedBytes)}（${savedTrackCount} 首歌曲）`
-                : "读取中…"
-          }
-        />
-        <StorageBucketCard
-          actionLabel="清理其他文件"
-          dataTestId="local-storage-other"
-          description="封面、歌词和辅助缓存文件"
-          disabled={pending || !loaded || state?.permission !== "granted" || otherFileCount === 0}
-          label="其他文件"
-          onClean={cleanOther}
-          pending={pendingAction === "clean-other"}
-          summary={
-            loadFailed
-              ? "无法读取"
-              : loaded
-                ? `${formatBytes(otherBytes)}（${otherFileCount} 个文件）`
-                : "读取中…"
-          }
-        />
+      <div className={`mt-5 grid gap-3 ${showLocalBucket ? "sm:grid-cols-2" : ""}`}>
+        <div
+          className="flex flex-col justify-between rounded-lg border-[0.5px] border-[var(--slate-6)] bg-surface/30 p-4"
+          data-testid="local-storage-cache"
+        >
+          <div>
+            <h4 className="text-sm font-medium text-foreground">播放缓存</h4>
+            <p className="mt-1 text-xs leading-5 text-foreground-muted">
+              .soqaro/cache/audio 直链缓存音频
+            </p>
+            <p className="mt-3 text-sm font-medium tabular-nums text-foreground">
+              {loadFailed
+                ? "无法读取"
+                : loaded
+                  ? `${formatBytes(cacheBytes)}（${cachedFileCount} 个文件）`
+                  : "读取中…"}
+            </p>
+          </div>
+          <Button
+            className="mt-4 w-fit"
+            disabled={pending || !loaded || state?.permission !== "granted" || cachedFileCount === 0}
+            onClick={() => setConfirmCleanCache(true)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {pendingAction === "clean-cache" ? "清理中…" : "清理缓存"}
+          </Button>
+        </div>
+
+        {showLocalBucket ? (
+          <div
+            className="flex flex-col justify-between rounded-lg border-[0.5px] border-[var(--slate-6)] bg-surface/30 p-4"
+            data-testid="local-storage-local"
+          >
+            <div>
+              <h4 className="text-sm font-medium text-foreground">根目录音频</h4>
+              <p className="mt-1 text-xs leading-5 text-foreground-muted">
+                根目录内原有音乐文件（仅读取播放，不删除）
+              </p>
+              <p className="mt-3 text-sm font-medium tabular-nums text-foreground">
+                {loadFailed
+                  ? "无法读取"
+                  : loaded
+                    ? `${formatBytes(localBytes)}（${localTrackCount} 首歌曲）`
+                    : "读取中…"}
+              </p>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {state?.supported === false && !state.fixedRoot ? (
@@ -331,22 +253,19 @@ export function LocalStorageManagementCard() {
           {message}
         </p>
       ) : null}
-      {confirmDialog ? (
-        <ConfirmDialog
-          confirmLabel={confirmDialog.confirmLabel}
-          description={confirmDialog.description}
-          destructive
-          onCancel={() => setConfirmDialog(null)}
-          onConfirm={async () => {
-            const action = confirmDialog.onConfirm;
-            setConfirmDialog(null);
-            await action();
-          }}
-          open
-          pending={pending}
-          title={confirmDialog.title}
-        />
-      ) : null}
+      <ConfirmDialog
+        confirmLabel="清理"
+        description="确定清理全部播放缓存音频吗？本地原有音频和云端歌单不会被删除。"
+        destructive
+        onCancel={() => setConfirmCleanCache(false)}
+        onConfirm={async () => {
+          setConfirmCleanCache(false);
+          await executeCleanCache();
+        }}
+        open={confirmCleanCache}
+        pending={pending}
+        title="清理缓存音频"
+      />
     </section>
   );
 }
@@ -356,47 +275,4 @@ function formatBytes(value: number) {
   if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
   if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
   return `${(value / 1024 ** 3).toFixed(2)} GB`;
-}
-
-function StorageBucketCard({
-  actionLabel,
-  dataTestId,
-  description,
-  disabled,
-  label,
-  onClean,
-  pending,
-  summary
-}: {
-  actionLabel: string;
-  dataTestId: string;
-  description: string;
-  disabled: boolean;
-  label: string;
-  onClean: () => void;
-  pending: boolean;
-  summary: string;
-}) {
-  return (
-    <div
-      className="flex flex-col justify-between rounded-lg border-[0.5px] border-[var(--slate-6)] bg-surface/30 p-4"
-      data-testid={dataTestId}
-    >
-      <div>
-        <h4 className="text-sm font-medium text-foreground">{label}</h4>
-        <p className="mt-1 text-xs leading-5 text-foreground-muted">{description}</p>
-        <p className="mt-3 text-sm font-medium tabular-nums text-foreground">{summary}</p>
-      </div>
-      <Button
-        className="mt-4 w-fit"
-        disabled={disabled}
-        onClick={onClean}
-        size="sm"
-        type="button"
-        variant="outline"
-      >
-        {pending ? "清理中…" : actionLabel}
-      </Button>
-    </div>
-  );
 }

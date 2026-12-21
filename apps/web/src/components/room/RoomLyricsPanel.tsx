@@ -350,12 +350,14 @@ export function RoomLyricsPanel({
                         const fillPercent = `${(progress * 100).toFixed(1)}%`;
                         return (
                           <span
-                            className="inline-block whitespace-pre text-transparent"
+                            className="inline-block whitespace-pre"
                             key={`${line.id}:word:${wordIndex}`}
                             style={{
-                              backgroundImage: `linear-gradient(to right, currentColor 0%, currentColor ${fillPercent}, color-mix(in oklab, currentColor 44%, transparent) ${fillPercent}, color-mix(in oklab, currentColor 44%, transparent) 100%)`,
+                              backgroundImage: `linear-gradient(to right, var(--lyric-active-ink, var(--foreground)) 0%, var(--lyric-active-ink, var(--foreground)) ${fillPercent}, color-mix(in oklab, var(--lyric-active-ink, var(--foreground)) 44%, transparent) ${fillPercent}, color-mix(in oklab, var(--lyric-active-ink, var(--foreground)) 44%, transparent) 100%)`,
                               backgroundClip: "text",
                               WebkitBackgroundClip: "text",
+                              color: "transparent",
+                              WebkitTextFillColor: "transparent",
                               WebkitBoxDecorationBreak: "clone",
                               boxDecorationBreak: "clone"
                             }}

@@ -243,8 +243,11 @@ describe("room lyrics", () => {
       "utf8"
     );
 
-    // Word-by-word fill must use currentColor so transitioning characters never drift in hue
-    expect(panelSource).toContain("currentColor");
+    // Word-by-word fill must never combine color:transparent with currentColor
+    // (which resolves currentColor to transparent and hides the active character).
+    expect(panelSource).toContain("var(--lyric-active-ink, var(--foreground))");
+    expect(panelSource).toContain('WebkitTextFillColor: "transparent"');
+    expect(panelSource).not.toContain("linear-gradient(to right, currentColor");
     expect(panelSource).not.toContain('isSelected ? "text-accent"');
     expect(panelSource).toContain('data-lyrics-controls="true"');
     expect(panelSource).toContain("room-lyrics-scroller");
@@ -254,8 +257,9 @@ describe("room lyrics", () => {
     expect(immersiveSource).not.toContain("[&>div]:h-1");
     expect(immersiveSource).toContain('onSetMobileView(mobileView === "lyrics" ? "artwork" : "lyrics")');
 
-    // Desktop lyrics must use currentColor, drop-shadow contrast, and throttled offset-synced bridge
-    expect(desktopBarSource).toContain("currentColor");
+    // Desktop lyrics must avoid transparent currentColor, keep drop-shadow contrast, and sync offsets
+    expect(desktopBarSource).toContain('WebkitTextFillColor: "transparent"');
+    expect(desktopBarSource).not.toContain("linear-gradient(to right, currentColor");
     expect(desktopBarSource).toContain("drop-shadow");
     expect(desktopBarSource).toContain("desktop-lyrics-surface");
     expect(desktopContextSource).toContain("lastBridgePostAtRef.current = now;");

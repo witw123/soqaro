@@ -480,12 +480,14 @@ export function DesktopLyricsBar({
               const fillPercent = `${(progress * 100).toFixed(1)}%`;
               return (
                 <span
-                  className="inline-block whitespace-pre text-transparent font-bold"
+                  className="inline-block whitespace-pre font-bold"
                   key={`${displayLineKey}:${wordIndex}`}
                   style={{
-                    backgroundImage: `linear-gradient(to right, currentColor 0%, currentColor ${fillPercent}, color-mix(in oklab, currentColor 55%, transparent) ${fillPercent}, color-mix(in oklab, currentColor 55%, transparent) 100%)`,
+                    backgroundImage: `linear-gradient(to right, #ffffff 0%, #ffffff ${fillPercent}, rgba(255, 255, 255, 0.55) ${fillPercent}, rgba(255, 255, 255, 0.55) 100%)`,
                     backgroundClip: "text",
                     WebkitBackgroundClip: "text",
+                    color: "transparent",
+                    WebkitTextFillColor: "transparent",
                     WebkitBoxDecorationBreak: "clone",
                     boxDecorationBreak: "clone"
                   }}

@@ -3222,7 +3222,8 @@
   }
 
   .room-lyrics-line--active {
-    color: var(--foreground);
+    --lyric-active-ink: var(--foreground);
+    color: var(--lyric-active-ink);
   }
 
   .room-lyrics-line--pending {

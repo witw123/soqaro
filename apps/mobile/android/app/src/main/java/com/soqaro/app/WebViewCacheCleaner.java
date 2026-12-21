@@ -12,9 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Clears stale WebView HTTP/code caches whenever the APK is freshly installed,
- * updated, or reinstalled over existing app data, while preserving cookies,
- * localStorage, IndexedDB, and saved local audio files.
+ * Clears stale WebView HTTP/code caches and `.soqaro` app cache whenever the APK
+ * is freshly installed, updated, or reinstalled over existing app data, while
+ * preserving cookies, localStorage, IndexedDB, and non-cache app files.
  */
 final class WebViewCacheCleaner {
     private static final String TAG = "WebViewCacheCleaner";
@@ -25,11 +25,16 @@ final class WebViewCacheCleaner {
         "Cache",
         "Code Cache",
         "GPUCache",
+        "GrShaderCache",
+        "ShaderCache",
         "DawnGraphiteCache",
         "DawnWebGPUCache",
         "Shared Dictionary",
         "Service Worker/CacheStorage",
-        "Service Worker/ScriptCache"
+        "Service Worker/ScriptCache",
+        "blob_storage",
+        "Session Storage",
+        "WebStorage"
     };
 
     private WebViewCacheCleaner() {}
@@ -74,6 +79,8 @@ final class WebViewCacheCleaner {
                 }
             }
         }
+
+        deleteRecursively(new File(dataDir, "files/.soqaro"));
     }
 
     private static List<File> collectProfileDirs(File webViewRoot) {

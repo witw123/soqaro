@@ -550,6 +550,84 @@ export async function clearLocalRootAudioCache(): Promise<LocalRootCleanResult> 
   return result;
 }
 
+/**
+ * Silently clears `.soqaro/cache/audio` and any stale non-current entries under `.soqaro/`
+ * without triggering permission prompts. Used during automatic software update cleanup.
+ */
+export async function clearLocalRootAudioCacheIfGranted(): Promise<LocalRootCleanResult> {
+  let deletedEntryCount = 0;
+  let failedEntryCount = 0;
+
+  let root: Awaited<ReturnType<typeof getActiveRootDirectory>>;
+  try {
+    root = await getActiveRootDirectory();
+  } catch {
+    return { deletedEntryCount: 0, failedEntryCount: 0 };
+  }
+  if (!root) return { deletedEntryCount: 0, failedEntryCount: 0 };
+
+  const permission = await queryHandlePermission(root.handle, "readwrite");
+  if (permission !== "granted") {
+    return { deletedEntryCount: 0, failedEntryCount: 0 };
+  }
+
+  const repoDir = await ensureSubdirectory(root.handle, [REPOSITORY_DIR], false);
+  if (!repoDir) {
+    return { deletedEntryCount: 0, failedEntryCount: 0 };
+  }
+
+  // Remove any legacy entries directly under `.soqaro/` (only `cache` belongs here)
+  if (typeof repoDir.values === "function") {
+    const repoNames: string[] = [];
+    for await (const entry of repoDir.values()) {
+      if (entry.name !== "cache") {
+        repoNames.push(entry.name);
+      }
+    }
+    for (const name of repoNames) {
+      try {
+        await repoDir.removeEntry(name, { recursive: true });
+        deletedEntryCount += 1;
+      } catch {
+        failedEntryCount += 1;
+      }
+    }
+  }
+
+  const cacheDir = await ensureSubdirectory(repoDir, ["cache"], false);
+  if (cacheDir) {
+    if (typeof cacheDir.values === "function") {
+      const cacheNames: string[] = [];
+      for await (const entry of cacheDir.values()) {
+        if (entry.name !== "audio") {
+          cacheNames.push(entry.name);
+        }
+      }
+      for (const name of cacheNames) {
+        try {
+          await cacheDir.removeEntry(name, { recursive: true });
+          deletedEntryCount += 1;
+        } catch {
+          failedEntryCount += 1;
+        }
+      }
+    }
+
+    const audioDir = await ensureSubdirectory(cacheDir, ["audio"], false);
+    if (audioDir) {
+      const audioClean = await clearDirectoryChildren(audioDir);
+      deletedEntryCount += audioClean.deletedEntryCount;
+      failedEntryCount += audioClean.failedEntryCount;
+    }
+  }
+
+  if (deletedEntryCount > 0 && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(localRootStorageChangedEvent));
+  }
+
+  return { deletedEntryCount, failedEntryCount };
+}
+
 export async function scanLocalRootTracks(
   signal?: AbortSignal
 ): Promise<LocalPlaylistTrackRecord[]> {

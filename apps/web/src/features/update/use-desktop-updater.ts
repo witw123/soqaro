@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { clearClientUpdateCaches } from "./update-cache-cleanup";
 
 /**
  * 桌面端应用内更新:走 Tauri updater 插件(读取 Release 的 latest.json,
@@ -103,6 +104,10 @@ export function useDesktopUpdater(
       await tauriInvoke("plugin:updater|download", { onEvent, rid });
 
       setState({ phase: "installing" });
+      await clearClientUpdateCaches({
+        clearLocalDiskCache: true,
+        resetVersionStamp: true
+      }).catch(() => undefined);
       await tauriInvoke("plugin:updater|install", { rid });
       // Windows 安装器会接管并退出应用;macOS 安装完成后应用自动替换。
       setState({ phase: "done" });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { clearClientUpdateCaches } from "./update-cache-cleanup";
 
 /**
  * 安卓应用内更新:通过原生 AppUpdater 插件用系统 DownloadManager 下载 APK,
@@ -58,8 +59,12 @@ export function useInAppApkDownload(input: {
           if (!mountedRef.current) return;
           if (status.status === "successful") {
             setState({ phase: "installing" });
-            void plugin
-              .installApk({ downloadId })
+            void clearClientUpdateCaches({
+              clearLocalDiskCache: true,
+              resetVersionStamp: true
+            })
+              .catch(() => undefined)
+              .then(() => plugin.installApk({ downloadId }))
               .then(() => {
                 if (mountedRef.current) setState({ phase: "installing" });
               })

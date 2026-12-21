@@ -12,6 +12,10 @@ import { applyUiScale, applyUiTheme, appSettingsChangeEvent, getAppSettings } fr
 import { isCapacitorRuntime } from "@/lib/desktop/tauri";
 import { requestNotificationPermission } from "@/features/playback/system-notifications";
 import { useAppUpdate } from "@/features/update/use-app-update";
+import {
+  installStaleChunkRecovery,
+  runAppVersionCacheCleanupIfNeeded
+} from "@/features/update/update-cache-cleanup";
 import { UpdatePromptDialog } from "@/components/update/UpdatePromptDialog";
 import { AppPersistentPlayer } from "@/components/bottom-player/AppPersistentPlayer";
 import { resolvePlaybackOwnership } from "@/features/playback/playback-ownership";
@@ -52,6 +56,8 @@ function RoomRuntime({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
+    const disposeChunkRecovery = installStaleChunkRecovery();
+    void runAppVersionCacheCleanupIfNeeded();
     setHasMounted(true);
     // 水合完成后空闲时预热运行时分块，既不影响初次水合又保证进房迅速
     const prewarm = () => {
@@ -64,6 +70,9 @@ function RoomRuntime({ children }: { children: ReactNode }) {
         setTimeout(prewarm, 500);
       }
     }
+    return () => {
+      disposeChunkRecovery();
+    };
   }, []);
 
   useEffect(() => {

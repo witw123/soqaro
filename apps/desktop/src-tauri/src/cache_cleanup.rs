@@ -8,22 +8,40 @@ const CHROMIUM_CACHE_SUBDIRS: &[&str] = &[
     "Cache",
     "Code Cache",
     "GPUCache",
+    "GrShaderCache",
+    "ShaderCache",
     "DawnGraphiteCache",
     "DawnWebGPUCache",
     "Shared Dictionary",
     "Service Worker/CacheStorage",
     "Service Worker/ScriptCache",
+    "blob_storage",
+    "Session Storage",
+    "WebStorage",
 ];
 
-/// Clears stale WebView HTTP/code caches when the app is freshly installed,
-/// updated, or reinstalled, while preserving cookies, localStorage, and IndexedDB.
+/// Clears stale WebView HTTP/code caches and `.soqaro` app cache when the app
+/// is freshly installed, updated, or reinstalled, while preserving cookies,
+/// localStorage, IndexedDB, and any user files outside `.soqaro`.
 pub fn clear_stale_webview_cache(identifier: &str, app_version: &str) {
     let stamp = build_install_stamp(app_version);
     let Some(app_data_dir) = resolve_app_local_data_dir(identifier) else {
         return;
     };
     let app_cache_dir = resolve_app_cache_dir(identifier);
-    let _ = clear_stale_webview_cache_in(&app_data_dir, app_cache_dir.as_deref(), &stamp);
+    let exe_dir = resolve_exe_dir();
+    let _ = clear_stale_webview_cache_in(
+        &app_data_dir,
+        app_cache_dir.as_deref(),
+        exe_dir.as_deref(),
+        &stamp,
+    );
+}
+
+fn resolve_exe_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
 fn build_install_stamp(app_version: &str) -> String {
@@ -90,6 +108,7 @@ fn resolve_app_cache_dir(identifier: &str) -> Option<PathBuf> {
 fn clear_stale_webview_cache_in(
     app_data_dir: &Path,
     app_cache_dir: Option<&Path>,
+    storage_root_dir: Option<&Path>,
     current_stamp: &str,
 ) -> bool {
     let stamp_path = app_data_dir.join(STAMP_FILE_NAME);
@@ -105,6 +124,10 @@ fn clear_stale_webview_cache_in(
 
     if let Some(cache_dir) = app_cache_dir {
         clear_directory_contents(cache_dir);
+    }
+
+    if let Some(root_dir) = storage_root_dir {
+        clear_dir_if_exists(&root_dir.join(".soqaro"));
     }
 
     if fs::create_dir_all(app_data_dir).is_ok() {
@@ -189,13 +212,15 @@ mod tests {
         }
     }
 
-    fn seed_webview_profile(data_dir: &Path, cache_dir: &Path) {
+    fn seed_webview_profile(data_dir: &Path, cache_dir: &Path, storage_root: &Path) {
         let profile = data_dir.join("EBWebView/Default");
         for rel in [
             "Cache",
             "Code Cache",
             "GPUCache",
+            "GrShaderCache",
             "Service Worker/CacheStorage",
+            "Session Storage",
             "Network",
             "Local Storage",
             "IndexedDB",
@@ -206,6 +231,11 @@ mod tests {
         }
         fs::create_dir_all(cache_dir).expect("create cache dir");
         fs::write(cache_dir.join("http.bin"), b"cached").expect("write cache");
+        let soqaro_cache = storage_root.join(".soqaro/cache/audio");
+        fs::create_dir_all(&soqaro_cache).expect("create soqaro cache dir");
+        fs::write(soqaro_cache.join("netease_1_exhigh.mp3"), b"audio").expect("write audio cache");
+        fs::write(storage_root.join(".soqaro/repository.json"), b"{}").expect("write legacy");
+        fs::write(storage_root.join("user-note.txt"), b"keep").expect("write outside file");
     }
 
     #[test]
@@ -213,40 +243,60 @@ mod tests {
         let root = TempDirGuard::new("cache-cleanup");
         let data_dir = root.path.join("data");
         let cache_dir = root.path.join("cache");
-        seed_webview_profile(&data_dir, &cache_dir);
+        let storage_root = root.path.join("install");
+        seed_webview_profile(&data_dir, &cache_dir, &storage_root);
 
-        let cleared_first =
-            clear_stale_webview_cache_in(&data_dir, Some(&cache_dir), "1.0.1:100:1");
+        let cleared_first = clear_stale_webview_cache_in(
+            &data_dir,
+            Some(&cache_dir),
+            Some(&storage_root),
+            "1.0.2:100:1",
+        );
         assert!(cleared_first);
 
         let profile = data_dir.join("EBWebView/Default");
         assert!(!profile.join("Cache").exists());
         assert!(!profile.join("Code Cache").exists());
         assert!(!profile.join("GPUCache").exists());
+        assert!(!profile.join("GrShaderCache").exists());
         assert!(!profile.join("Service Worker/CacheStorage").exists());
+        assert!(!profile.join("Session Storage").exists());
         assert!(!cache_dir.join("http.bin").exists());
+        assert!(!storage_root.join(".soqaro").exists());
 
-        // Cookies, Local Storage, and IndexedDB must stay intact
+        // Cookies, Local Storage, IndexedDB, and non-.soqaro files must stay intact
         assert!(profile.join("Network/sample.dat").exists());
         assert!(profile.join("Local Storage/sample.dat").exists());
         assert!(profile.join("IndexedDB/sample.dat").exists());
+        assert!(storage_root.join("user-note.txt").exists());
 
         // Seed fresh cache again and verify matching stamp skips cleanup
-        seed_webview_profile(&data_dir, &cache_dir);
-        let cleared_same =
-            clear_stale_webview_cache_in(&data_dir, Some(&cache_dir), "1.0.1:100:1");
+        seed_webview_profile(&data_dir, &cache_dir, &storage_root);
+        let cleared_same = clear_stale_webview_cache_in(
+            &data_dir,
+            Some(&cache_dir),
+            Some(&storage_root),
+            "1.0.2:100:1",
+        );
         assert!(!cleared_same);
         assert!(profile.join("Cache/sample.dat").exists());
         assert!(cache_dir.join("http.bin").exists());
+        assert!(storage_root.join(".soqaro/cache/audio/netease_1_exhigh.mp3").exists());
 
         // Reinstall/upgrade changes stamp -> clears cache again
-        let cleared_reinstall =
-            clear_stale_webview_cache_in(&data_dir, Some(&cache_dir), "1.0.1:100:2");
+        let cleared_reinstall = clear_stale_webview_cache_in(
+            &data_dir,
+            Some(&cache_dir),
+            Some(&storage_root),
+            "1.0.3:100:2",
+        );
         assert!(cleared_reinstall);
         assert!(!profile.join("Cache").exists());
         assert!(!cache_dir.join("http.bin").exists());
+        assert!(!storage_root.join(".soqaro").exists());
         assert!(profile.join("Network/sample.dat").exists());
         assert!(profile.join("Local Storage/sample.dat").exists());
         assert!(profile.join("IndexedDB/sample.dat").exists());
+        assert!(storage_root.join("user-note.txt").exists());
     }
 }

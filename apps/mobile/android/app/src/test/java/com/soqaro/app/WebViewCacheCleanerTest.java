@@ -26,13 +26,29 @@ public class WebViewCacheCleanerTest {
         File httpCache = new File(profileDir, "Cache");
         File jsCache = new File(profileDir, "Code Cache");
         File gpuCache = new File(profileDir, "GPUCache");
+        File shaderCache = new File(profileDir, "GrShaderCache");
         File swCache = new File(profileDir, "Service Worker/CacheStorage");
+        File sessionStorage = new File(profileDir, "Session Storage");
         File cookies = new File(profileDir, "Cookies");
         File localStorage = new File(profileDir, "Local Storage");
         File indexedDb = new File(profileDir, "IndexedDB");
-        File savedSongs = new File(dataDir, "files/.soqaro");
+        File soqaroCache = new File(dataDir, "files/.soqaro/cache/audio");
+        File legacySoqaro = new File(dataDir, "files/.soqaro/library");
+        File otherUserFile = new File(dataDir, "files/custom");
 
-        for (File dir : new File[] { httpCache, jsCache, gpuCache, swCache, localStorage, indexedDb, savedSongs }) {
+        for (File dir : new File[] {
+            httpCache,
+            jsCache,
+            gpuCache,
+            shaderCache,
+            swCache,
+            sessionStorage,
+            localStorage,
+            indexedDb,
+            soqaroCache,
+            legacySoqaro,
+            otherUserFile
+        }) {
             assertTrue(dir.mkdirs());
             assertTrue(new File(dir, "sample").createNewFile());
         }
@@ -47,12 +63,15 @@ public class WebViewCacheCleanerTest {
         assertFalse(httpCache.exists());
         assertFalse(jsCache.exists());
         assertFalse(gpuCache.exists());
+        assertFalse(shaderCache.exists());
         assertFalse(swCache.exists());
+        assertFalse(sessionStorage.exists());
+        assertFalse(new File(dataDir, "files/.soqaro").exists());
 
-        // Login cookies, settings, IndexedDB, and saved audio files must remain intact
+        // Login cookies, settings, IndexedDB, and files outside `.soqaro` must remain intact
         assertTrue(cookies.exists());
         assertTrue(new File(localStorage, "sample").exists());
         assertTrue(new File(indexedDb, "sample").exists());
-        assertTrue(new File(savedSongs, "sample").exists());
+        assertTrue(new File(otherUserFile, "sample").exists());
     }
 }

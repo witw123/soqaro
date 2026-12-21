@@ -425,6 +425,34 @@ export function fetchProviderLyricsCached(
   return promise;
 }
 
+export function hasChineseLyrics(value: string | null | undefined) {
+  if (!value?.trim()) return false;
+  const content = value
+    .replace(/^\[[^\]]+\]/gm, "")
+    .replace(/\(\d+,\d+(?:,\d+)?\)/g, "")
+    .replace(/\s/g, "");
+  if (!content) return false;
+
+  const hasJapaneseKana = /[\u3040-\u30ff]/.test(content);
+  const hasHangul = /[\uac00-\ud7af]/.test(content);
+  if (hasJapaneseKana || hasHangul) return false;
+
+  const hanCount = (content.match(/[\u3400-\u9fff]/g) ?? []).length;
+  const letterCount = (content.match(/[\p{L}]/gu) ?? []).length;
+  return hanCount > 0 && (letterCount === 0 || hanCount / letterCount >= 0.5);
+}
+
+export function getLyricsOffsetTrackKey(input: {
+  sourceProvider?: string | null;
+  sourceTrackId?: string | null;
+  fallbackTrackId?: string | null;
+}): string | undefined {
+  if (input.sourceProvider && input.sourceTrackId) {
+    return `${input.sourceProvider}:${input.sourceTrackId}`;
+  }
+  return input.sourceTrackId || input.fallbackTrackId || undefined;
+}
+
 export function clearProviderLyricsCache() {
   providerLyricsCache.clear();
 }

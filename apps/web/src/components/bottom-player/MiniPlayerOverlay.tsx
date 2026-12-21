@@ -261,7 +261,7 @@ export function MiniPlayerOverlay({
                 value={positionMs}
                 max={durationMs || 1}
                 accentColor={palette.accent}
-                className="[&_.bg-white\/10]:bg-white/35"
+                trackClassName="h-1 bg-white/30"
                 disabled={!durationMs || !canSeekPlayback}
                 onChange={(event) => setSeekDraft(Number(event.target.value))}
                 onPointerUp={commitSeek}

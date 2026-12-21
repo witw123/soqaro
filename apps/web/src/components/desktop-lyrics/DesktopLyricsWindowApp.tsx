@@ -23,6 +23,7 @@ type BridgeState = {
     romanizedLyric?: string | null;
   } | null;
   progressMs: number;
+  offsetMs: number;
   anchorAt: number;
   isPlaying: boolean;
   canControl: boolean;
@@ -35,6 +36,7 @@ const bridgeSnapshotKey = "soqaro-desktop-lyrics-snapshot";
 const emptyState: BridgeState = {
   track: null,
   progressMs: 0,
+  offsetMs: 0,
   anchorAt: Date.now(),
   isPlaying: false,
   canControl: false,
@@ -66,6 +68,7 @@ function readSnapshot(): BridgeState {
     return {
       track: parsed.track ?? null,
       progressMs: typeof parsed.progressMs === "number" ? parsed.progressMs : 0,
+      offsetMs: typeof parsed.offsetMs === "number" && Number.isFinite(parsed.offsetMs) ? parsed.offsetMs : 0,
       anchorAt: typeof parsed.anchorAt === "number"
         ? parsed.anchorAt
         : typeof (parsed as { at?: number }).at === "number"
@@ -149,6 +152,7 @@ export function DesktopLyricsWindowApp() {
       setState((prev) => ({
         track: data.track !== undefined ? data.track : prev.track,
         progressMs: typeof data.progressMs === "number" ? data.progressMs : prev.progressMs,
+        offsetMs: typeof data.offsetMs === "number" && Number.isFinite(data.offsetMs) ? data.offsetMs : prev.offsetMs,
         anchorAt,
         isPlaying: data.isPlaying !== undefined ? data.isPlaying === true : prev.isPlaying,
         canControl: data.canControl !== undefined ? data.canControl === true : prev.canControl,
@@ -256,7 +260,6 @@ export function DesktopLyricsWindowApp() {
     <main
       className="flex h-[calc(100*var(--app-dvh))] w-full items-center p-1.5 overflow-hidden"
       data-testid="desktop-lyrics-window"
-      onPointerDown={handleBarPointerDown}
       onPointerMove={handleBarPointerMove}
       onPointerUp={handleBarPointerUp}
       onPointerCancel={handleBarPointerUp}
@@ -275,6 +278,8 @@ export function DesktopLyricsWindowApp() {
           romanizedLyric={track?.romanizedLyric ?? null}
           showTranslation={state.showTranslation}
           showRomanized={state.showRomanized}
+          offsetMs={state.offsetMs}
+          windowDrivenScale
           onToggleTranslation={() => {
             const next = !state.showTranslation;
             setState((prev) => ({ ...prev, showTranslation: next }));

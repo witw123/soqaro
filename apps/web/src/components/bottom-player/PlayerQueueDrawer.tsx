@@ -142,28 +142,22 @@ export function PlayerQueueDrawer({
   const isBottomSheet = placement === "bottom-sheet";
 
   const buttonClasses = isImmersiveDesktop
-    ? `relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors hover:bg-white/10 active:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-        isOpen ? "bg-white/15 text-white shadow-sm" : "text-foreground-muted"
+    ? `relative inline-flex h-9 items-center justify-center gap-1 rounded-xl px-2 transition-colors duration-250 ease-out hover:bg-white/10 active:bg-white/10 hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+        isOpen ? "bg-white/15 text-foreground" : "text-foreground-muted"
       }`
     : compactMobile
-    ? `relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-[transform,color,background-color] active:scale-95 focus-visible:outline-none ${
-        isOpen ? "bg-white/15 text-white" : "text-white/80 hover:text-white"
+    ? `relative inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl px-2.5 transition-colors duration-250 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+        isOpen ? "bg-white/15 text-foreground" : "text-foreground-muted hover:bg-white/10 hover:text-foreground"
       }`
-    : `relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-foreground-muted transition-colors hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+    : `relative inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2 text-foreground-muted transition-colors duration-250 ease-out hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
         isOpen ? "bg-[var(--hover-bg)] text-[var(--hover-color)]" : ""
       }`;
 
-  const buttonStyle = isImmersiveDesktop
-    ? ({
-        color: accentColor,
-        ...(isOpen ? { backgroundColor: accentSoft, color: "#ffffff" } : {})
-      } as React.CSSProperties)
-    : compactMobile
+  const buttonStyle = isImmersiveDesktop || compactMobile
     ? undefined
     : ({
         "--hover-color": accentColor,
         "--hover-bg": accentSoft,
-        color: accentColor,
         ...(isOpen ? { backgroundColor: accentSoft } : {})
       } as React.CSSProperties);
 
@@ -176,15 +170,12 @@ export function PlayerQueueDrawer({
         style={buttonStyle}
         onClick={toggleDrawer}
         aria-expanded={isOpen}
-        aria-label="歌曲队列"
+        aria-label={queue.length > 0 ? `歌曲队列（${queue.length} 首）` : "歌曲队列"}
         title="歌曲队列"
       >
-        <ListMusic size={17} aria-hidden="true" />
+        <ListMusic size={compactMobile ? 18 : 17} aria-hidden="true" />
         {queue.length > 0 && (
-          <span
-            className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 px-1 items-center justify-center rounded-full text-xs font-bold text-white transition-[background-color,box-shadow] duration-500 leading-none"
-            style={{ backgroundColor: accentColor, boxShadow: `0 0 8px ${accentColor}` }}
-          >
+          <span className="text-xs font-medium tabular-nums leading-none opacity-80">
             {queue.length}
           </span>
         )}

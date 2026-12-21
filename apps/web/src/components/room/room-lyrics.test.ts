@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   alignRoomLyricLines,
   getActiveRoomLyricIndex,
+  getLyricsOffsetTrackKey,
   getRoomLyricDisplayWords,
   getRoomLyricWordProgress,
+  hasChineseLyrics,
   hasWordSyncedRoomLyrics,
   parseRoomLyrics,
   selectRoomLyrics
@@ -200,5 +203,62 @@ describe("room lyrics", () => {
       localLyrics: wordSyncedLocal,
       wordSyncedLyric: wordSyncedRemote
     })).toBe(wordSyncedLocal);
+  });
+
+  it("distinguishes Chinese lyrics from Japanese and Korean lyrics", () => {
+    expect(hasChineseLyrics("[00:01.00]这是一首中文歌曲")).toBe(true);
+    expect(hasChineseLyrics("[00:01.00]当然のようで不思議なことだった")).toBe(false);
+    expect(hasChineseLyrics("[00:01.00]사랑해")).toBe(false);
+  });
+
+  it("builds consistent offset track keys across immersive and desktop lyrics", () => {
+    expect(
+      getLyricsOffsetTrackKey({
+        sourceProvider: "netease",
+        sourceTrackId: "12345",
+        fallbackTrackId: "local-uuid"
+      })
+    ).toBe("netease:12345");
+    expect(
+      getLyricsOffsetTrackKey({
+        sourceProvider: undefined,
+        sourceTrackId: undefined,
+        fallbackTrackId: "local-uuid"
+      })
+    ).toBe("local-uuid");
+  });
+
+  it("keeps active karaoke gradient ink aligned with currentColor and controls non-clipped", () => {
+    const panelSource = readFileSync(new URL("./RoomLyricsPanel.tsx", import.meta.url), "utf8");
+    const immersiveSource = readFileSync(
+      new URL("../bottom-player/ImmersivePlayerOverlay.tsx", import.meta.url),
+      "utf8"
+    );
+    const desktopBarSource = readFileSync(
+      new URL("../desktop-lyrics/DesktopLyricsBar.tsx", import.meta.url),
+      "utf8"
+    );
+    const desktopContextSource = readFileSync(
+      new URL("../../features/playback/desktop-lyrics-context.tsx", import.meta.url),
+      "utf8"
+    );
+
+    // Word-by-word fill must use currentColor so transitioning characters never drift in hue
+    expect(panelSource).toContain("currentColor");
+    expect(panelSource).not.toContain('isSelected ? "text-accent"');
+    expect(panelSource).toContain('data-lyrics-controls="true"');
+    expect(panelSource).toContain("room-lyrics-scroller");
+
+    // Mobile immersive lyrics must not escape overflow-hidden with negative horizontal margin
+    expect(immersiveSource).not.toContain("-mx-5");
+    expect(immersiveSource).not.toContain("[&>div]:h-1");
+    expect(immersiveSource).toContain('onSetMobileView(mobileView === "lyrics" ? "artwork" : "lyrics")');
+
+    // Desktop lyrics must use currentColor, drop-shadow contrast, and throttled offset-synced bridge
+    expect(desktopBarSource).toContain("currentColor");
+    expect(desktopBarSource).toContain("drop-shadow");
+    expect(desktopBarSource).toContain("desktop-lyrics-surface");
+    expect(desktopContextSource).toContain("lastBridgePostAtRef.current = now;");
+    expect(desktopContextSource).toContain("offsetMs: activeOffsetMs");
   });
 });

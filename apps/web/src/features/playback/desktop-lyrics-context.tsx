@@ -20,11 +20,13 @@ import {
   getActiveRoomLyricIndex,
   alignRoomLyricLines,
   fetchProviderLyricsCached,
+  getLyricsOffsetTrackKey,
   getRoomLyricDisplayWords,
   hasWordSyncedRoomLyrics,
   parseRoomLyrics,
   selectRoomLyrics
 } from "@/features/playback/lyrics";
+import { useTrackLyricsOffset } from "@/features/playback/lyrics-offset-store";
 import {
   capacitorPlugin,
   invokeTauri,
@@ -212,6 +214,13 @@ export function DesktopLyricsProvider({
   const activeTrack = activePlayer?.currentTrack ?? null;
   const activeProgressMs = activePlayer?.progressMs ?? 0;
   const activeIsPlaying = activePlayer?.isPlaying === true;
+  const activeOffsetTrackKey = getLyricsOffsetTrackKey({
+    sourceProvider: activeTrack?.sourceRef?.provider,
+    sourceTrackId: activeTrack?.sourceRef?.trackId,
+    fallbackTrackId: activePlayer?.playbackTrackId ?? activeTrack?.id
+  });
+  const { offsetMs: activeOffsetMs } = useTrackLyricsOffset(activeOffsetTrackKey);
+  const effectiveActiveProgressMs = Math.max(0, activeProgressMs + activeOffsetMs);
 
   useEffect(() => {
     let cancelled = false;
@@ -310,7 +319,7 @@ export function DesktopLyricsProvider({
       });
       return;
     }
-    const activeIndex = Math.max(0, getActiveRoomLyricIndex(lyricLines, activeProgressMs));
+    const activeIndex = Math.max(0, getActiveRoomLyricIndex(lyricLines, effectiveActiveProgressMs));
     const activeLine = lyricLines[activeIndex];
     const translatedLine = translatedAlignment[activeIndex]?.text ?? null;
     const romanizedLine = romanizedAlignment[activeIndex]?.text ?? null;
@@ -329,7 +338,7 @@ export function DesktopLyricsProvider({
         romanizedLine
       };
     });
-  }, [activeProgressMs, hasActivePlayer, lyricLines, romanizedAlignment, translatedAlignment]);
+  }, [effectiveActiveProgressMs, hasActivePlayer, lyricLines, romanizedAlignment, translatedAlignment]);
 
   const toggleTranslation = useCallback(() => {
     setShowTranslation((current) => {
@@ -396,7 +405,7 @@ export function DesktopLyricsProvider({
   // with rAF, so a 250ms cadence looks identical at a quarter of the bridge traffic.
   // Track identity ensures track changes immediately bypass the 250ms throttle.
   const trackIdentity = activePlayer?.playbackTrackId ?? activeTrack?.id ?? "";
-  const bridgeStructureKey = `${trackIdentity}|${activeIsPlaying}|${activePlayer?.canControlPlayback === true && Boolean(activePlayer?.playbackTrackId)}|${showTranslation}|${showRomanized}|${bridgeTrackPayload ? "t" : "n"}|${lyrics.plainLyric ?? ""}|${lyrics.wordSyncedLyric ?? ""}|${lyrics.translatedLyric ?? ""}|${lyrics.romanizedLyric ?? ""}`;
+  const bridgeStructureKey = `${trackIdentity}|${activeIsPlaying}|${activePlayer?.canControlPlayback === true && Boolean(activePlayer?.playbackTrackId)}|${showTranslation}|${showRomanized}|${activeOffsetMs}|${bridgeTrackPayload ? "t" : "n"}|${lyrics.plainLyric ?? ""}|${lyrics.wordSyncedLyric ?? ""}|${lyrics.translatedLyric ?? ""}|${lyrics.romanizedLyric ?? ""}`;
   const lastBridgeStructureKeyRef = useRef<string | null>(null);
   const lastBridgePostAtRef = useRef(0);
 
@@ -408,6 +417,7 @@ export function DesktopLyricsProvider({
     const now = Date.now();
     if (!structureChanged && now - lastBridgePostAtRef.current < 250) return;
     lastBridgeStructureKeyRef.current = bridgeStructureKey;
+    lastBridgePostAtRef.current = now;
     const liveProgress = activePlayer && activeIsPlaying
       ? Math.max(0, activePlayer.progressMs + (now - activePlayer.anchorAt))
       : activeProgressMs;
@@ -416,6 +426,7 @@ export function DesktopLyricsProvider({
       at: now,
       anchorAt: now,
       progressMs: Math.round(liveProgress),
+      offsetMs: activeOffsetMs,
       isPlaying: activeIsPlaying,
       canControl: activePlayer?.canControlPlayback === true && Boolean(activePlayer?.playbackTrackId),
       showTranslation,
@@ -427,7 +438,7 @@ export function DesktopLyricsProvider({
     } catch {
       // Bridge traffic is best-effort; the window re-syncs on the next tick.
     }
-    if (now - lastBridgeSnapshotWriteAtRef.current >= 500) {
+    if (structureChanged || now - lastBridgeSnapshotWriteAtRef.current >= 500) {
       lastBridgeSnapshotWriteAtRef.current = now;
       try {
         window.localStorage.setItem(desktopLyricsBridgeSnapshotKey, JSON.stringify(payload));
@@ -435,7 +446,7 @@ export function DesktopLyricsProvider({
         // Storage may be unavailable; the channel still keeps the window live.
       }
     }
-  }, [activeIsPlaying, activePlayer, activeProgressMs, bridgeStructureKey, bridgeTrackPayload, hasActivePlayer, showRomanized, showTranslation]);
+  }, [activeIsPlaying, activeOffsetMs, activePlayer, activeProgressMs, bridgeStructureKey, bridgeTrackPayload, hasActivePlayer, showRomanized, showTranslation]);
 
   // ── Capacitor mobile shell: push anchors and char-level word timings to the
   // native SYSTEM_ALERT_WINDOW overlay; it interpolates and draws per frame. ──
@@ -447,18 +458,18 @@ export function DesktopLyricsProvider({
     lastNativePlaybackPostAtRef.current = now;
     getNativeDesktopLyricsPlugin()?.updatePlayback?.({
       isPlaying: activeIsPlaying,
-      progressMs: activeProgressMs,
+      progressMs: effectiveActiveProgressMs,
       at: now
     });
-  }, [activeIsPlaying, activeProgressMs, hasActivePlayer]);
+  }, [activeIsPlaying, effectiveActiveProgressMs, hasActivePlayer]);
 
   const lastNativeLineKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isCapacitorRuntime() || !hasActivePlayer || lyricLines.length === 0) return;
     const plugin = getNativeDesktopLyricsPlugin();
     if (!plugin?.updateLine) return;
-    const activeIndex = Math.max(0, getActiveRoomLyricIndex(lyricLines, activeProgressMs));
-    const lineKey = `${lyricLines.length}:${activeIndex}:${showTranslation}:${showRomanized}`;
+    const activeIndex = Math.max(0, getActiveRoomLyricIndex(lyricLines, effectiveActiveProgressMs));
+    const lineKey = `${lyricLines.length}:${activeIndex}:${showTranslation}:${showRomanized}:${activeOffsetMs}`;
     if (lastNativeLineKeyRef.current === lineKey) return;
     lastNativeLineKeyRef.current = lineKey;
     const words = getRoomLyricDisplayWords(lyricLines, activeIndex).map((word) => ({
@@ -473,7 +484,7 @@ export function DesktopLyricsProvider({
       ? romanizedAlignment[activeIndex]?.text ?? null
       : null;
     plugin.updateLine({ words: JSON.stringify(words), translation, romanized });
-  }, [activeProgressMs, hasActivePlayer, lyricLines, romanizedAlignment, showRomanized, showTranslation, translatedAlignment]);
+  }, [activeOffsetMs, effectiveActiveProgressMs, hasActivePlayer, lyricLines, romanizedAlignment, showRomanized, showTranslation, translatedAlignment]);
 
   const toggle = useCallback(() => {
     if (isTauriRuntime()) {

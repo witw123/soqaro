@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { alignRoomLyricLines, getActiveRoomLyricIndex, getRoomLyricDisplayWords, getRoomLyricWordProgress, parseRoomLyrics } from "@/features/playback/lyrics";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  alignRoomLyricLines,
+  getActiveRoomLyricIndex,
+  getRoomLyricDisplayWords,
+  getRoomLyricWordProgress,
+  hasChineseLyrics,
+  parseRoomLyrics
+} from "@/features/playback/lyrics";
 
 type RoomLyricsPanelProps = {
   lyrics: string | null;
@@ -112,10 +119,12 @@ export function RoomLyricsPanel({
   const activeIndex = getActiveRoomLyricIndex(lines, effectivePositionMs);
   const activeLineRef = useRef<HTMLParagraphElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const startSentinelRef = useRef<HTMLDivElement | null>(null);
+  const endSentinelRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextLineActivationRef = useRef(false);
   const [isSelectingPosition, setIsSelectingPosition] = useState(false);
-  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
+  const [pendingSeekLineId, setPendingSeekLineId] = useState<string | null>(null);
   const isThreeLineView = visibleLines === 3;
   const isFiveLineView = visibleLines === 5;
   const isSevenLineView = visibleLines === 7;
@@ -127,19 +136,16 @@ export function RoomLyricsPanel({
     showControls && ((!isChineseLyrics && (canToggleTranslation || canToggleRomanized)) || Boolean(onOffsetChange));
   const sectionPaddingClass =
     align === "left"
-      ? "pl-3 pr-0 sm:pl-6 sm:pr-0"
+      ? "pl-2 pr-0 sm:pl-4 sm:pr-0"
       : mobile
         ? "px-0"
         : "px-3 sm:px-6";
-  const lyricScrollPaddingClass = hasVisibleControls
-    ? align === "left"
-      ? "pl-2 pr-16 sm:pl-3 sm:pr-20"
+  const lyricScrollPaddingClass =
+    align === "left"
+      ? "pl-5 pr-4 sm:pl-6 sm:pr-6"
       : mobile
-        ? "px-12"
-        : "px-12 sm:px-16"
-    : mobile
-      ? "px-3"
-      : "px-2 sm:px-3";
+        ? "px-1"
+        : "px-3 sm:px-5";
   const panelHeightClass = immersive || mobile
     ? "h-full min-h-0 max-h-none"
     : isSevenLineView
@@ -168,8 +174,43 @@ export function RoomLyricsPanel({
 
   useEffect(() => {
     setIsSelectingPosition(false);
-    setSelectedLineId(null);
+    setPendingSeekLineId(null);
   }, [lyrics]);
+
+  // Clear pending seek highlight as soon as playback advances/activates any line.
+  useEffect(() => {
+    setPendingSeekLineId(null);
+  }, [activeIndex]);
+
+  // IntersectionObserver fallback for vertical scroll fade masks when
+  // CSS scroll-driven animations (`animation-timeline: scroll()`) are unsupported.
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    const startSentinel = startSentinelRef.current;
+    const endSentinel = endSentinelRef.current;
+    if (!scroller || !startSentinel || !endSentinel) return;
+    if (typeof CSS !== "undefined" && CSS.supports?.("animation-timeline", "scroll()")) return;
+    if (typeof IntersectionObserver === "undefined") {
+      scroller.classList.add("lyrics-more-start", "lyrics-more-end");
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.target === startSentinel) {
+            scroller.classList.toggle("lyrics-more-start", !entry.isIntersecting);
+          } else if (entry.target === endSentinel) {
+            scroller.classList.toggle("lyrics-more-end", !entry.isIntersecting);
+          }
+        }
+      },
+      { root: scroller, threshold: 0 }
+    );
+    observer.observe(startSentinel);
+    observer.observe(endSentinel);
+    return () => observer.disconnect();
+  }, [lines.length]);
 
   const handleLyricsPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     dragStartRef.current = { x: event.clientX, y: event.clientY };
@@ -198,9 +239,15 @@ export function RoomLyricsPanel({
       return;
     }
     if (timeMs === null || !onSeek) return;
-    setSelectedLineId(lineId);
+    setPendingSeekLineId(lineId);
     onSeek(timeMs);
   };
+
+  const scrollStyle = {
+    paddingTop: isThreeLineView ? "clamp(1.25rem, 24%, 2.5rem)" : "clamp(2rem, 28%, 6.5rem)",
+    paddingBottom: isThreeLineView ? "clamp(1.25rem, 24%, 2.5rem)" : "clamp(2rem, 28%, 6.5rem)",
+    "--fade-size": isThreeLineView ? "1.5rem" : "2.75rem"
+  } as CSSProperties;
 
   return (
     <section
@@ -208,18 +255,168 @@ export function RoomLyricsPanel({
       className={`pointer-events-auto relative z-20 mx-auto flex w-full ${immersive || mobile ? "max-w-none" : "max-w-[min(100%,34rem)]"} ${immersive || mobile ? "flex-1 self-stretch" : "flex-none"} flex-col overflow-hidden ${sectionPaddingClass} ${frozen ? "" : "animate-fade-in"} ${panelHeightClass} ${className ?? ""}`}
       data-testid="room-lyrics-panel"
     >
+      <div className="relative min-h-0 flex-1 overflow-hidden" data-testid="room-lyrics-lines">
+        <div
+          ref={scrollContainerRef}
+          data-testid="room-lyrics-scroll"
+          className={`room-lyrics-scroller ${mobile ? "hide-scrollbar" : "custom-scrollbar"} h-full touch-pan-y overflow-y-auto ${lyricScrollPaddingClass}`}
+          style={scrollStyle}
+          onPointerCancel={handleLyricsPointerEnd}
+          onPointerDown={handleLyricsPointerDown}
+          onPointerMove={handleLyricsPointerMove}
+          onPointerUp={handleLyricsPointerEnd}
+        >
+          <div ref={startSentinelRef} aria-hidden="true" className="h-px w-full shrink-0" />
+          {status === "loading" ? (
+            <p className="flex h-full items-center justify-center text-sm text-foreground-muted">正在获取歌词…</p>
+          ) : lines.length > 0 ? (
+            <div className={`mx-auto flex min-h-full w-full flex-col justify-start ${alignmentClass} ${isThreeLineView ? "gap-2.5 py-1" : "gap-4 py-1 sm:gap-5 sm:py-2"}`}>
+              {lines.map((line, index) => {
+                const isActive = index === activeIndex;
+                const isPendingSeek = !isActive && line.id === pendingSeekLineId;
+                const canSeekLine = line.timeMs !== null && Boolean(onSeek);
+                const displayWords = displayWordsByLine[index] ?? [];
+                const translatedLine = translatedLinesByPrimary[index]?.text ?? null;
+                const romanizedLine = romanizedLinesByPrimary[index]?.text ?? null;
+                return (
+                  <p
+                    key={line.id}
+                    ref={isActive ? activeLineRef : undefined}
+                    aria-current={isActive ? "true" : undefined}
+                    onClick={canSeekLine ? () => handleLineActivation(line.id, line.timeMs) : undefined}
+                    onKeyDown={canSeekLine ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        handleLineActivation(line.id, line.timeMs);
+                      }
+                    } : undefined}
+                    role={canSeekLine ? "button" : undefined}
+                    tabIndex={canSeekLine ? 0 : undefined}
+                    data-testid="room-lyrics-line"
+                    style={{ fontSize: `${getLyricFontSize({ isActive, visibleLines, fontScale })}rem` }}
+                    className={[
+                      "group/line room-lyrics-line relative flex w-full shrink-0 items-center break-words leading-[1.42] [text-wrap:balance]",
+                      lineAlignmentClass,
+                      canSeekLine ? "cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent" : "",
+                      isActive
+                        ? "room-lyrics-line--active py-0.5 font-semibold"
+                        : isPendingSeek
+                          ? "room-lyrics-line--pending py-0.5 font-medium"
+                          : "room-lyrics-line--inactive py-0.5 font-medium",
+                      mobile
+                        ? "max-w-none px-1"
+                        : immersive
+                          ? "max-w-[40rem]"
+                          : "max-w-[30rem]",
+                      frozen ? "" : "transition-[color,opacity] duration-250 ease-out"
+                    ].filter(Boolean).join(" ")}
+                  >
+                    {canSeekLine && !isActive && align === "left" ? (
+                      <span
+                        aria-hidden="true"
+                        className="room-lyrics-play-cue pointer-events-none absolute -left-4 top-1/2 -translate-y-1/2 opacity-0 transition-opacity duration-250 ease-out group-hover/line:opacity-100 hidden sm:inline-flex"
+                      >
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M8 5v14l11-7z" />
+                        </svg>
+                      </span>
+                    ) : null}
+                    <span className="block w-full whitespace-pre-wrap">
+                      {displayWords.length > 0 ? displayWords.map((word, wordIndex) => {
+                        if (!isActive) {
+                          return <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre">{word.text}</span>;
+                        }
+
+                        if (!word.text.trim()) {
+                          return <span key={`${line.id}:word:${wordIndex}`} className="inline whitespace-pre opacity-[0.44]">{word.text}</span>;
+                        }
+
+                        const progress = getRoomLyricWordProgress(word, effectivePositionMs);
+                        if (progress >= 1) {
+                          return (
+                            <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre opacity-100">
+                              {word.text}
+                            </span>
+                          );
+                        }
+                        if (progress <= 0) {
+                          return (
+                            <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre opacity-[0.44]">
+                              {word.text}
+                            </span>
+                          );
+                        }
+
+                        const fillPercent = `${(progress * 100).toFixed(1)}%`;
+                        return (
+                          <span
+                            className="inline-block whitespace-pre text-transparent"
+                            key={`${line.id}:word:${wordIndex}`}
+                            style={{
+                              backgroundImage: `linear-gradient(to right, currentColor 0%, currentColor ${fillPercent}, color-mix(in oklab, currentColor 44%, transparent) ${fillPercent}, color-mix(in oklab, currentColor 44%, transparent) 100%)`,
+                              backgroundClip: "text",
+                              WebkitBackgroundClip: "text",
+                              WebkitBoxDecorationBreak: "clone",
+                              boxDecorationBreak: "clone"
+                            }}
+                          >
+                            {word.text}
+                          </span>
+                        );
+                      }) : line.text}
+                      {!isChineseLyrics && showTranslation && translatedLine && translatedLine !== line.text ? (
+                        <span
+                          className={`room-lyrics-sub mt-1 block font-normal leading-[1.45] ${
+                            isActive
+                              ? "room-lyrics-sub--active text-[max(13px,0.72em)]"
+                              : "room-lyrics-sub--inactive text-xs"
+                          }`}
+                        >
+                          {translatedLine}
+                        </span>
+                      ) : null}
+                      {!isChineseLyrics && showRomanized && romanizedLine && romanizedLine !== line.text ? (
+                        <span
+                          className={`room-lyrics-sub mt-1 block font-normal leading-[1.45] ${
+                            isActive
+                              ? "room-lyrics-sub--romanized text-[max(12px,0.68em)]"
+                              : "room-lyrics-sub--inactive text-xs"
+                          }`}
+                        >
+                          {romanizedLine}
+                        </span>
+                      ) : null}
+                    </span>
+                  </p>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="flex h-full items-center justify-center text-sm text-foreground-muted">
+              {status === "error" ? "歌词暂时不可用" : "暂无歌词"}
+            </p>
+          )}
+          <div ref={endSentinelRef} aria-hidden="true" className="h-px w-full shrink-0" />
+        </div>
+      </div>
+
       {hasVisibleControls ? (
-        <div className={`absolute top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1.5 ${mobile ? "right-1" : "right-3.5 sm:right-5"}`}>
+        <div
+          data-lyrics-controls="true"
+          className={`flex shrink-0 items-center gap-2 pt-2 ${
+            align === "left" ? "justify-start pl-5 sm:pl-6" : "justify-center"
+          }`}
+        >
           {!isChineseLyrics && canToggleTranslation ? (
             <button
               aria-label={showTranslation ? "关闭翻译" : "开启翻译"}
               aria-pressed={showTranslation}
-              className={`flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-30 ${
-                showTranslation ? "border-accent bg-accent/15 text-accent" : "border-surface-border bg-surface/50 text-foreground-muted hover:border-surface-border hover:bg-surface-hover hover:text-foreground"
+              className={`room-lyrics-control-btn inline-flex h-7 min-w-7 items-center justify-center rounded-full border-[0.5px] px-2 text-xs font-medium transition-colors duration-250 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer ${
+                showTranslation ? "room-lyrics-control-btn--active" : ""
               }`}
               disabled={!canToggleTranslation}
               onClick={onToggleTranslation}
-              title={canToggleTranslation ? (showTranslation ? "关闭翻译" : "开启翻译") : "暂无翻译"}
+              title={showTranslation ? "关闭翻译" : "开启翻译"}
               type="button"
             >
               译
@@ -229,209 +426,54 @@ export function RoomLyricsPanel({
             <button
               aria-label={showRomanized ? "关闭罗马音" : "开启罗马音"}
               aria-pressed={showRomanized}
-              className={`flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-30 ${
-                showRomanized ? "border-accent bg-accent/15 text-accent" : "border-surface-border bg-surface/50 text-foreground-muted hover:border-surface-border hover:bg-surface-hover hover:text-foreground"
+              className={`room-lyrics-control-btn inline-flex h-7 min-w-7 items-center justify-center rounded-full border-[0.5px] px-2 text-xs font-medium transition-colors duration-250 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer ${
+                showRomanized ? "room-lyrics-control-btn--active" : ""
               }`}
               disabled={!canToggleRomanized}
               onClick={onToggleRomanized}
-              title={canToggleRomanized ? (showRomanized ? "关闭罗马音" : "开启罗马音") : "暂无罗马音"}
+              title={showRomanized ? "关闭罗马音" : "开启罗马音"}
               type="button"
             >
               音
             </button>
           ) : null}
           {onOffsetChange ? (
-            <div className="flex flex-col items-center gap-0.5 rounded-xl border border-surface-border bg-surface/50 p-1 backdrop-blur-sm shadow-xs">
-              <button
-                aria-label="歌词提前 0.5 秒"
-                className="flex h-5 w-5 items-center justify-center rounded-md text-xs font-mono text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
-                onClick={() => onOffsetChange(offsetMs + 500)}
-                title="歌词提前 0.5s"
-                type="button"
-              >
-                +
-              </button>
-              <button
-                aria-label="重置歌词时间"
-                className={`px-1 py-0.5 text-xs tabular-nums font-mono transition-colors ${
-                  offsetMs !== 0 ? "text-accent font-semibold" : "text-foreground-muted/70 hover:text-foreground"
-                }`}
-                onClick={() => onOffsetChange(0)}
-                title={offsetMs !== 0 ? `已微调 ${(offsetMs / 1000).toFixed(1)}s (点击复位)` : "时间微调"}
-                type="button"
-              >
-                {offsetMs !== 0 ? `${offsetMs > 0 ? "+" : ""}${(offsetMs / 1000).toFixed(1)}s` : "±0s"}
-              </button>
+            <div className="room-lyrics-offset-group inline-flex h-7 items-center rounded-full border-[0.5px] px-1">
               <button
                 aria-label="歌词推迟 0.5 秒"
-                className="flex h-5 w-5 items-center justify-center rounded-md text-xs font-mono text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
+                className="room-lyrics-offset-btn inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-mono transition-colors duration-250 ease-out cursor-pointer"
                 onClick={() => onOffsetChange(offsetMs - 500)}
                 title="歌词推迟 0.5s"
                 type="button"
               >
                 -
               </button>
+              <button
+                aria-label="重置歌词时间"
+                className={`room-lyrics-offset-btn min-w-[2.75rem] px-1 text-center text-xs font-mono tabular-nums transition-colors duration-250 ease-out cursor-pointer ${
+                  offsetMs !== 0 ? "room-lyrics-offset-btn--modified font-semibold" : ""
+                }`}
+                onClick={() => onOffsetChange(0)}
+                title={offsetMs !== 0 ? `已调整 ${(offsetMs / 1000).toFixed(1)}s，点击复位` : "歌词时间微调"}
+                type="button"
+              >
+                {offsetMs !== 0 ? `${offsetMs > 0 ? "+" : ""}${(offsetMs / 1000).toFixed(1)}s` : "±0s"}
+              </button>
+              <button
+                aria-label="歌词提前 0.5 秒"
+                className="room-lyrics-offset-btn inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-mono transition-colors duration-250 ease-out cursor-pointer"
+                onClick={() => onOffsetChange(offsetMs + 500)}
+                title="歌词提前 0.5s"
+                type="button"
+              >
+                +
+              </button>
             </div>
           ) : null}
         </div>
       ) : null}
-      <div className="relative min-h-0 flex-1 overflow-hidden" data-testid="room-lyrics-lines">
-        <div
-          ref={scrollContainerRef}
-          className={`${mobile ? "hide-scrollbar" : "custom-scrollbar"} h-full touch-pan-y overflow-y-auto ${lyricScrollPaddingClass}`}
-          style={{
-            paddingTop: "clamp(2rem, 32%, 7.5rem)",
-            paddingBottom: "clamp(2rem, 32%, 7.5rem)"
-          }}
-          onPointerCancel={handleLyricsPointerEnd}
-          onPointerDown={handleLyricsPointerDown}
-          onPointerMove={handleLyricsPointerMove}
-          onPointerUp={handleLyricsPointerEnd}
-        >
-        {status === "loading" ? (
-          <p className="flex h-full items-center justify-center text-sm text-foreground-muted">正在获取歌词…</p>
-        ) : lines.length > 0 ? (
-          <div className={`mx-auto flex min-h-full w-full flex-col justify-start ${alignmentClass} ${isFiveLineView || isSevenLineView ? "gap-0 py-1 sm:gap-0.5 sm:py-2" : "gap-0.5 py-1 sm:gap-1 sm:py-2"}`}>
-            {lines.map((line, index) => {
-              const isActive = index === activeIndex;
-              const isSelected = line.id === selectedLineId;
-              const canSeekLine = line.timeMs !== null && Boolean(onSeek);
-              const displayWords = displayWordsByLine[index] ?? [];
-              const translatedLine = translatedLinesByPrimary[index]?.text ?? null;
-              const romanizedLine = romanizedLinesByPrimary[index]?.text ?? null;
-              return (
-                <p
-                  key={line.id}
-                  ref={isActive ? activeLineRef : undefined}
-                  aria-current={isActive ? "true" : undefined}
-                  onClick={canSeekLine ? () => handleLineActivation(line.id, line.timeMs) : undefined}
-                  onKeyDown={canSeekLine ? (event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      handleLineActivation(line.id, line.timeMs);
-                    }
-                  } : undefined}
-                  role={canSeekLine ? "button" : undefined}
-                  tabIndex={canSeekLine ? 0 : undefined}
-                  data-testid="room-lyrics-line"
-                  style={{ fontSize: `${getLyricFontSize({ isActive, visibleLines, fontScale })}rem` }}
-                  className={[
-                    "group/line relative flex w-full shrink-0 items-center break-words leading-[1.38]",
-                    lineAlignmentClass,
-                    canSeekLine ? "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent" : "",
-                    isActive
-                      ? isSevenLineView
-                        ? "min-h-[3.5rem] sm:min-h-[4rem] font-bold opacity-100"
-                        : isFiveLineView
-                          ? "min-h-[4rem] sm:min-h-[4.5rem] font-bold opacity-100"
-                          : "min-h-[3rem] sm:min-h-[3.5rem] font-bold opacity-100"
-                      : isSevenLineView
-                        ? "min-h-[2.25rem] sm:min-h-[2.5rem] font-medium opacity-35 hover:opacity-80"
-                        : isFiveLineView
-                          ? "min-h-[2.5rem] sm:min-h-[3rem] font-medium opacity-35 hover:opacity-80"
-                          : "min-h-[2rem] sm:min-h-[2.25rem] font-medium opacity-35 hover:opacity-80",
-                    mobile
-                      ? "max-w-none px-1 [overflow-wrap:anywhere]"
-                      : immersive
-                        ? "max-w-[40rem]"
-                        : "max-w-[30rem]",
-                    frozen ? "" : "transition-[opacity,transform,color] duration-300",
-                    isSelected ? "text-accent" : "text-foreground"
-                  ].filter(Boolean).join(" ")}
-                >
-                  {canSeekLine && !isActive ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -left-3.5 top-1/2 -translate-y-1/2 opacity-0 group-hover/line:opacity-75 transition-opacity duration-150 text-accent hidden sm:inline-flex"
-                    >
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M8 5v14l11-7z" />
-                      </svg>
-                    </span>
-                  ) : null}
-                  <span className="block w-full whitespace-pre-wrap">
-                    {displayWords.length > 0 ? displayWords.map((word, wordIndex) => {
-                      if (!isActive) {
-                        return <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre">{word.text}</span>;
-                      }
-
-                      if (!word.text.trim()) {
-                        return <span key={`${line.id}:word:${wordIndex}`} className="inline whitespace-pre opacity-30">{word.text}</span>;
-                      }
-
-                      const progress = getRoomLyricWordProgress(word, effectivePositionMs);
-                      if (progress >= 1) {
-                        return (
-                          <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre opacity-100">
-                            {word.text}
-                          </span>
-                        );
-                      }
-                      if (progress <= 0) {
-                        return (
-                          <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre opacity-30">
-                            {word.text}
-                          </span>
-                        );
-                      }
-
-                      return (
-                        <span
-                          className="inline-block whitespace-pre text-transparent"
-                          key={`${line.id}:word:${wordIndex}`}
-                          style={{
-                            backgroundImage: `linear-gradient(to right, var(--foreground) 0%, var(--foreground) ${(progress * 100).toFixed(1)}%, color-mix(in srgb, var(--foreground) 30%, transparent) ${(progress * 100).toFixed(1)}%, color-mix(in srgb, var(--foreground) 30%, transparent) 100%)`,
-                            backgroundClip: "text",
-                            WebkitBackgroundClip: "text",
-                            WebkitBoxDecorationBreak: "clone",
-                            boxDecorationBreak: "clone"
-                          }}
-                        >
-                          {word.text}
-                        </span>
-                      );
-                    }) : line.text}
-                    {!isChineseLyrics && showTranslation && translatedLine && translatedLine !== line.text ? (
-                      <span className={`mt-1 block text-[0.72em] font-medium leading-[1.35] text-foreground-muted ${isActive ? "opacity-90" : "opacity-50"}`}>
-                        {translatedLine}
-                      </span>
-                    ) : null}
-                    {!isChineseLyrics && showRomanized && romanizedLine && romanizedLine !== line.text ? (
-                      <span className={`mt-1 block text-[0.68em] font-medium leading-[1.35] text-foreground-muted ${isActive ? "opacity-85" : "opacity-40"}`}>
-                        {romanizedLine}
-                      </span>
-                    ) : null}
-                  </span>
-                </p>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="flex h-full items-center justify-center text-sm text-foreground-muted">
-            {status === "error" ? "歌词暂时不可用" : "暂无歌词"}
-          </p>
-        )}
-        </div>
-      </div>
     </section>
   );
-}
-
-function hasChineseLyrics(value: string | null | undefined) {
-  if (!value?.trim()) return false;
-  const content = value
-    .replace(/^\[[^\]]+\]/gm, "")
-    .replace(/\(\d+,\d+(?:,\d+)?\)/g, "")
-    .replace(/\s/g, "");
-  if (!content) return false;
-
-  const hasJapaneseKana = /[\u3040-\u30ff]/.test(content);
-  const hasHangul = /[\uac00-\ud7af]/.test(content);
-  if (hasJapaneseKana || hasHangul) return false;
-
-  const hanCount = (content.match(/[\u3400-\u9fff]/g) ?? []).length;
-  const letterCount = (content.match(/[\p{L}]/gu) ?? []).length;
-  return hanCount > 0 && (letterCount === 0 || hanCount / letterCount >= 0.5);
 }
 
 function getLyricFontSize(input: {
@@ -440,8 +482,8 @@ function getLyricFontSize(input: {
   fontScale: "small" | "medium" | "large";
 }) {
   const base = input.isActive
-    ? input.visibleLines === 7 ? 1.25 : input.visibleLines === 5 ? 1.4 : 1.25
-    : input.visibleLines === 7 ? 0.9 : input.visibleLines === 5 ? 0.95 : 0.9;
-  const factor = input.fontScale === "small" ? 0.86 : input.fontScale === "large" ? 1.14 : 1;
+    ? input.visibleLines === 7 ? 1.25 : input.visibleLines === 5 ? 1.35 : 1.2
+    : input.visibleLines === 7 ? 0.9375 : input.visibleLines === 5 ? 0.95 : 0.9;
+  const factor = input.fontScale === "small" ? 0.88 : input.fontScale === "large" ? 1.12 : 1;
   return base * factor;
 }

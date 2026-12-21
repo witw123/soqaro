@@ -3164,3 +3164,192 @@
     }
   }
 }
+
+/* ── Room Lyrics & Immersive Player Surfaces ─────────────────────────────────
+   Scroll-driven vertical edge fades (with IntersectionObserver fallback),
+   color-mix foreground ink tokens that adapt across all dark & light themes,
+   and light-theme protection for always-dark floating desktop lyrics. */
+@property --lyrics-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --lyrics-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes room-lyrics-reveal-fade-start {
+  to {
+    --lyrics-fade-start: var(--fade-size, 2.75rem);
+  }
+}
+
+@keyframes room-lyrics-hide-fade-end {
+  from {
+    --lyrics-fade-end: var(--fade-size, 2.75rem);
+  }
+}
+
+@layer utilities {
+  .room-lyrics-scroller {
+    --fade-size: 2.75rem;
+    scroll-padding-block: var(--fade-size);
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--lyrics-fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--lyrics-fade-end) no-repeat no-clip;
+    animation: room-lyrics-reveal-fade-start linear both, room-lyrics-hide-fade-end linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+
+  @supports not (animation-timeline: scroll(self block)) {
+    .room-lyrics-scroller {
+      animation: none;
+      transition: --lyrics-fade-start 250ms ease-out, --lyrics-fade-end 250ms ease-out;
+    }
+
+    .room-lyrics-scroller.lyrics-more-start {
+      --lyrics-fade-start: var(--fade-size);
+    }
+
+    .room-lyrics-scroller.lyrics-more-end {
+      --lyrics-fade-end: var(--fade-size);
+    }
+  }
+
+  .room-lyrics-line--active {
+    color: var(--foreground);
+  }
+
+  .room-lyrics-line--pending {
+    color: color-mix(in oklab, var(--foreground) 85%, transparent);
+  }
+
+  .room-lyrics-line--inactive {
+    color: color-mix(in oklab, var(--foreground) 48%, transparent);
+  }
+
+  .room-lyrics-line--inactive:hover {
+    color: color-mix(in oklab, var(--foreground) 84%, transparent);
+  }
+
+  .room-lyrics-play-cue {
+    color: color-mix(in oklab, var(--foreground) 65%, transparent);
+  }
+
+  .room-lyrics-sub--active {
+    color: color-mix(in oklab, var(--foreground) 76%, transparent);
+  }
+
+  .room-lyrics-sub--romanized {
+    color: color-mix(in oklab, var(--foreground) 64%, transparent);
+  }
+
+  .room-lyrics-sub--inactive {
+    color: color-mix(in oklab, var(--foreground) 38%, transparent);
+  }
+
+  .room-lyrics-line--inactive:hover .room-lyrics-sub--inactive {
+    color: color-mix(in oklab, var(--foreground) 64%, transparent);
+  }
+
+  .room-lyrics-control-btn {
+    border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+    background-color: transparent;
+    color: color-mix(in oklab, var(--foreground) 62%, transparent);
+  }
+
+  .room-lyrics-control-btn:hover:not(:disabled) {
+    border-color: color-mix(in oklab, var(--foreground) 28%, transparent);
+    background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+    color: var(--foreground);
+  }
+
+  .room-lyrics-control-btn--active {
+    border-color: color-mix(in oklab, var(--foreground) 30%, transparent);
+    background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+    color: var(--foreground);
+  }
+
+  .room-lyrics-offset-group {
+    border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+    background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+  }
+
+  .room-lyrics-offset-btn {
+    color: color-mix(in oklab, var(--foreground) 66%, transparent);
+  }
+
+  .room-lyrics-offset-btn:hover {
+    background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+    color: var(--foreground);
+  }
+
+  .room-lyrics-offset-btn--modified {
+    color: var(--foreground);
+  }
+
+  .immersive-drag-handle {
+    background-color: color-mix(in oklab, var(--foreground) 28%, transparent);
+  }
+
+  .immersive-slider-track {
+    background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+  }
+
+  .immersive-capsule-badge {
+    border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+    background-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+    color: color-mix(in oklab, var(--foreground) 78%, transparent);
+  }
+
+  .immersive-capsule-badge:hover:not(:disabled) {
+    border-color: color-mix(in oklab, var(--foreground) 26%, transparent);
+    background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+    color: var(--foreground);
+  }
+
+  .immersive-footer-btn--active {
+    background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .immersive-play-button {
+    color: #ffffff !important;
+  }
+
+  /* Keep floating desktop lyrics surface crisp white-on-dark/transparent even
+     when the host application runs in light mode. */
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface,
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="text-white"] {
+    color: #ffffff !important;
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class*="text-white/"] {
+    color: rgba(255, 255, 255, 0.82) !important;
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="border-white/15"] {
+    border-color: rgba(255, 255, 255, 0.16) !important;
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="border-white/35"] {
+    border-color: rgba(255, 255, 255, 0.35) !important;
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="bg-black/20"] {
+    background-color: rgba(0, 0, 0, 0.25) !important;
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="bg-white/20"] {
+    background-color: rgba(255, 255, 255, 0.2) !important;
+  }
+
+  :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="bg-white"] {
+    background-color: #ffffff !important;
+    color: #111113 !important;
+  }
+}

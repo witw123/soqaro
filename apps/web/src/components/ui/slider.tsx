@@ -6,19 +6,50 @@ export interface SliderProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   min?: number;
   containerStyle?: React.CSSProperties;
   accentColor?: string;
+  trackClassName?: string;
 }
 
 export const Slider = React.forwardRef<HTMLInputElement, SliderProps>(
-  ({ className = "", containerStyle, value, max, min = 0, accentColor = "var(--accent, rgb(0 112 243))", ...props }, ref) => {
-    const percentage = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  (
+    {
+      className = "",
+      containerStyle,
+      value,
+      max,
+      min = 0,
+      accentColor = "var(--accent, var(--blue-9))",
+      trackClassName = "h-1 bg-surface-border",
+      ...props
+    },
+    ref
+  ) => {
+    const rawPercentage = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    const percentage = Math.max(0, Math.min(100, Number.isFinite(rawPercentage) ? rawPercentage : 0));
 
     return (
-      <div style={containerStyle} className={`relative flex items-center w-full h-4 group cursor-pointer ${className}`}>
+      <div
+        style={containerStyle}
+        className={`relative flex h-6 w-full items-center group cursor-pointer ${className}`}
+      >
+        {/* Actual Input Range element (peer drives accessible focus-visible styling) */}
+        <input
+          ref={ref}
+          type="range"
+          min={min}
+          max={max}
+          value={value}
+          className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+          {...props}
+        />
         {/* Track background */}
-        <div className="absolute inset-x-0 h-1 bg-surface-border rounded-full overflow-hidden">
+        <div
+          data-slider-track="true"
+          className={`pointer-events-none relative w-full overflow-hidden rounded-full transition-[box-shadow,background-color] duration-250 ease-out peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background ${trackClassName}`}
+        >
           {/* Fill indicator */}
           <div
-            className="h-full rounded-full transition-[width,background-color]"
+            data-slider-fill="true"
+            className="h-full rounded-full transition-[background-color] duration-250 ease-out"
             style={{
               width: `${percentage}%`,
               backgroundColor: accentColor
@@ -27,18 +58,10 @@ export const Slider = React.forwardRef<HTMLInputElement, SliderProps>(
         </div>
         {/* Thumb */}
         <div
-          className="absolute h-3 w-3 bg-foreground rounded-full shadow-sm border border-surface-border opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all scale-75 group-hover:scale-100"
+          data-slider-thumb="true"
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-[0.5px] border-surface-border bg-foreground shadow-sm opacity-0 scale-75 transition-[opacity,transform] duration-250 ease-out group-hover:opacity-100 group-hover:scale-100 peer-focus-visible:opacity-100 peer-focus-visible:scale-100"
           style={{ left: `calc(${percentage}% - 6px)` }}
-        />
-        {/* Actual Input Range element overlaying it completely invisible */}
-        <input
-          ref={ref}
-          type="range"
-          min={min}
-          max={max}
-          value={value}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
-          {...props}
         />
       </div>
     );

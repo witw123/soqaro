@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { DesktopLyricsBar } from "./DesktopLyricsBar";
 import { isCapacitorRuntime, isTauriRuntime } from "@/lib/desktop/tauri";
 import { useDesktopLyrics, getDesktopLyricsPositionStorageKey } from "@/features/playback/desktop-lyrics-context";
+import { getLyricsOffsetTrackKey } from "@/features/playback/lyrics";
 import { useTrackLyricsOffset } from "@/features/playback/lyrics-offset-store";
+import { appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
 
 type Position = { x: number; y: number };
 
@@ -24,6 +26,7 @@ export function DesktopLyricsOverlay() {
     toggleRomanized
   } = useDesktopLyrics();
   const [position, setPosition] = useState<Position | null>(null);
+  const [lyricScale, setLyricScale] = useState(() => getAppSettings().playback.desktopLyricScale);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
     startX: number;
@@ -78,8 +81,24 @@ export function DesktopLyricsOverlay() {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const trackKey = activePlayer?.playbackTrackId || activePlayer?.currentTrack?.id;
+  useEffect(() => {
+    const syncScale = () => setLyricScale(getAppSettings().playback.desktopLyricScale);
+    syncScale();
+    window.addEventListener(appSettingsChangeEvent, syncScale);
+    window.addEventListener("storage", syncScale);
+    return () => {
+      window.removeEventListener(appSettingsChangeEvent, syncScale);
+      window.removeEventListener("storage", syncScale);
+    };
+  }, []);
+
+  const trackKey = getLyricsOffsetTrackKey({
+    sourceProvider: activePlayer?.currentTrack?.sourceRef?.provider,
+    sourceTrackId: activePlayer?.currentTrack?.sourceRef?.trackId,
+    fallbackTrackId: activePlayer?.playbackTrackId ?? activePlayer?.currentTrack?.id
+  });
   const { offsetMs } = useTrackLyricsOffset(trackKey);
+  const barHeightPx = Math.round(Math.max(68, Math.min(136, 80 * lyricScale)));
 
   if (isTauriRuntime() || isCapacitorRuntime()) return null;
   if (!isOpen || !activePlayer) return null;
@@ -174,7 +193,10 @@ export function DesktopLyricsOverlay() {
       onPointerUp={handlePointerUp}
       style={panelPositionStyle}
     >
-      <div className="h-16 md:h-20 w-full">
+      <div
+        className="desktop-lyrics-surface w-full overflow-hidden rounded-2xl border-[0.5px] border-white/15 bg-zinc-950/78 shadow-[0_8px_28px_rgba(0,0,0,0.36)] backdrop-blur-md"
+        style={{ height: `${barHeightPx}px` }}
+      >
         <DesktopLyricsBar
           title={activePlayer.currentTrack?.title ?? "等待选择歌曲"}
           artist={activePlayer.currentTrack?.artist}
@@ -189,6 +211,7 @@ export function DesktopLyricsOverlay() {
           showTranslation={showTranslation}
           showRomanized={showRomanized}
           offsetMs={offsetMs}
+          windowDrivenScale
           onToggleTranslation={toggleTranslation}
           onToggleRomanized={toggleRomanized}
           anchorAt={activePlayer.anchorAt}

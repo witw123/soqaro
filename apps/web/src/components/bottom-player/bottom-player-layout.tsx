@@ -650,8 +650,8 @@ export function QualityBadge({
           title={triggerTitle}
           className={
             isCapsule
-              ? `inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-white/[0.12] px-2.5 text-xs font-medium leading-none text-white/80 transition-all select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${
-                  canAdjust ? "active:scale-95 hover:bg-white/[0.18] hover:text-white cursor-pointer" : "opacity-50 cursor-not-allowed"
+              ? `immersive-capsule-badge inline-flex h-6 items-center justify-center gap-1 rounded-full border-[0.5px] px-2.5 text-xs font-medium leading-none transition-colors duration-250 ease-out select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  canAdjust ? "active:scale-95 cursor-pointer" : "opacity-50 cursor-not-allowed"
                 } ${className}`
               : `inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium leading-none text-foreground-muted select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   canAdjust

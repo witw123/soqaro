@@ -6,7 +6,12 @@ import type { ProviderTrackCandidate, QueueItem, RoomMember, TrackMeta } from "@
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { VinylTonearm } from "@/components/room/VinylTonearm";
 import { RoomLyricsPanel } from "@/components/room/RoomLyricsPanel";
-import { fetchProviderLyricsCached, hasWordSyncedRoomLyrics, selectRoomLyrics } from "@/features/playback/lyrics";
+import {
+  fetchProviderLyricsCached,
+  getLyricsOffsetTrackKey,
+  hasWordSyncedRoomLyrics,
+  selectRoomLyrics
+} from "@/features/playback/lyrics";
 import { useMaybeDesktopLyrics } from "@/features/playback/desktop-lyrics-context";
 import { useTrackLyricsOffset } from "@/features/playback/lyrics-offset-store";
 import { PlayerQueueDrawer } from "./PlayerQueueDrawer";
@@ -371,7 +376,7 @@ export function ImmersivePlayerOverlay({
           />
         </div>
         <section className="flex h-[min(78vh,52rem)] min-h-0 w-full max-w-[42rem] min-w-0 flex-col justify-center justify-self-start overflow-hidden" aria-label="歌曲信息与歌词">
-          <ImmersiveLyrics desktop frozen={playbackBarrierBlocked} isOpen={isOpen} isPlaying={isPlaying} onSeekToPosition={onSeekToPosition} roomLyrics={currentTrack?.lyrics ?? null} translatedLyrics={currentTrack?.translatedLyrics ?? null} romanizedLyrics={currentTrack?.romanizedLyrics ?? null} sourceProvider={sourceProvider} sourceTrackId={sourceTrackId} />
+          <ImmersiveLyrics desktop fallbackTrackId={currentTrack?.id} frozen={playbackBarrierBlocked} isOpen={isOpen} isPlaying={isPlaying} onSeekToPosition={onSeekToPosition} roomLyrics={currentTrack?.lyrics ?? null} translatedLyrics={currentTrack?.translatedLyrics ?? null} romanizedLyrics={currentTrack?.romanizedLyrics ?? null} sourceProvider={sourceProvider} sourceTrackId={sourceTrackId} />
         </section>
       </main>
     </div>
@@ -440,10 +445,10 @@ function MobileImmersivePlayer({
   const controlsDisabled = !canControlPlayback || !playbackTrackId;
 
   return (
-    <section className="relative z-10 flex h-full min-h-0 flex-col px-8 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-[calc(1rem+env(safe-area-inset-top))] md:hidden">
-      <header className="flex h-12 shrink-0 items-center justify-center cursor-grab active:cursor-grabbing">
-        <button aria-label="退出沉浸式播放" className="inline-flex h-10 w-28 items-center justify-center rounded-full transition-[background-color,transform] duration-200 hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80" onClick={onClose} title="退出沉浸式播放" type="button">
-          <span className="h-1.5 w-12 rounded-full opacity-60 hover:opacity-100 transition-opacity" aria-hidden="true" style={{ backgroundColor: artworkPalette.accent }} />
+    <section className="relative z-10 flex h-full min-h-0 flex-col px-6 pb-[calc(1rem+var(--safe-area-bottom))] pt-[calc(0.5rem+var(--safe-area-top))] md:hidden">
+      <header className="flex h-10 shrink-0 items-center justify-center cursor-grab active:cursor-grabbing">
+        <button aria-label="退出沉浸式播放" className="inline-flex h-9 w-24 items-center justify-center rounded-full transition-[background-color,transform] duration-250 ease-out hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={onClose} title="退出沉浸式播放" type="button">
+          <span className="immersive-drag-handle h-1 w-9 rounded-full" aria-hidden="true" />
         </button>
       </header>
 
@@ -451,7 +456,7 @@ function MobileImmersivePlayer({
         <div className={mobileView === "lyrics" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "min-h-0 flex-none overflow-visible"}>
           {mobileView === "artwork" ? (
             <div className="mobile-player-panel flex flex-col items-center justify-start" key="artwork">
-              <button aria-label="显示歌词" className="mt-[clamp(1.25rem,6vh,4rem)] rounded-[1.35rem] outline-none transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-white" onClick={() => onSetMobileView("lyrics")} title="显示歌词" type="button">
+              <button aria-label="显示歌词" className="mt-[clamp(1.25rem,6vh,4rem)] rounded-[1.35rem] outline-none transition-transform duration-250 ease-out active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-accent" onClick={() => onSetMobileView("lyrics")} title="显示歌词" type="button">
                 <ImmersiveVinyl artworkUrl={artworkUrl} frozen={playbackBarrierBlocked} isPlaying={isPlaying} mobile palette={artworkPalette} playerStyle={playerStyle} />
               </button>
               <div className="mt-[clamp(1.5rem,4vh,3rem)] flex w-full items-start gap-3">
@@ -464,7 +469,7 @@ function MobileImmersivePlayer({
                     pending={favoriteTrackIsPending}
                     size="large"
                     track={favoriteTrack}
-                    className="text-white/70 hover:bg-white/10 hover:text-white focus-visible:ring-white"
+                    className="text-foreground-muted hover:bg-white/10 hover:text-foreground focus-visible:ring-accent"
                   />
                 </div>
               </div>
@@ -474,42 +479,58 @@ function MobileImmersivePlayer({
               className="mobile-player-panel flex min-h-0 flex-1 flex-col"
               key="lyrics"
               onClick={(event) => {
-                // Music-app convention: tapping anywhere outside the
-                // interactive lyric content collapses the lyrics back to the
-                // cover. Lyric lines (two-tap seek targets), the translation
-                // toggles, and the artwork row above keep their own actions,
-                // so interactive elements are filtered before dismissing.
+                // Music-app convention: tapping empty whitespace collapses
+                // the lyrics back to the cover while preserving lyric line
+                // seeks, lyric toolbar controls, and header buttons.
                 const target = event.target as HTMLElement | null;
-                if (target?.closest('button, [data-testid="room-lyrics-line"]')) return;
+                if (target?.closest('button, [data-testid="room-lyrics-line"], [data-lyrics-controls]')) return;
                 onSetMobileView("artwork");
               }}
             >
-              <button aria-label="显示专辑封面" className="mb-3 flex min-w-0 items-center gap-3 rounded-lg py-2 text-left outline-none transition-[background-color,transform] duration-200 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-white" onClick={() => onSetMobileView("artwork")} title="显示专辑封面" type="button">
-                <SquareAlbumCover artworkUrl={artworkUrl} className="h-11 w-11 shrink-0 rounded-md" />
-                <span className="min-w-0"><span className="block truncate text-sm font-semibold text-white">{currentTrack?.title ?? "等待选择歌曲"}</span><span className="mt-0.5 block truncate text-xs text-white/55">{currentTrack?.artist ?? "从歌单中选择一首歌曲"}</span></span>
-              </button>
-              <div className="-mx-5 flex min-h-0 flex-1 items-stretch overflow-hidden">
-                <ImmersiveLyrics frozen={playbackBarrierBlocked} isOpen={isOpen} isPlaying={isPlaying} mobile onSeekToPosition={onSeekToPosition} roomLyrics={currentTrack?.lyrics ?? null} translatedLyrics={currentTrack?.translatedLyrics ?? null} romanizedLyrics={currentTrack?.romanizedLyrics ?? null} sourceProvider={sourceProvider} sourceTrackId={sourceTrackId} />
+              <div className="mb-2 flex min-w-0 shrink-0 items-center gap-2">
+                <button aria-label="显示专辑封面" className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1.5 text-left outline-none transition-[background-color,transform] duration-250 ease-out active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-accent" onClick={() => onSetMobileView("artwork")} title="显示专辑封面" type="button">
+                  <SquareAlbumCover artworkUrl={artworkUrl} className="h-11 w-11 shrink-0 rounded-md" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-foreground">{currentTrack?.title ?? "等待选择歌曲"}</span>
+                    <span className="mt-0.5 block truncate text-xs text-foreground-muted">{currentTrack?.artist ?? "从歌单中选择一首歌曲"}</span>
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center">
+                  <FavoriteTrackButton
+                    accentColor={artworkPalette.accent}
+                    isFavorite={favoriteTrackIsFavorite}
+                    onToggle={onToggleFavoriteTrack}
+                    pending={favoriteTrackIsPending}
+                    size="compact"
+                    track={favoriteTrack}
+                    className="text-foreground-muted hover:bg-white/10 hover:text-foreground focus-visible:ring-accent"
+                  />
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 items-stretch overflow-hidden">
+                <ImmersiveLyrics fallbackTrackId={currentTrack?.id} frozen={playbackBarrierBlocked} isOpen={isOpen} isPlaying={isPlaying} mobile onSeekToPosition={onSeekToPosition} roomLyrics={currentTrack?.lyrics ?? null} translatedLyrics={currentTrack?.translatedLyrics ?? null} romanizedLyrics={currentTrack?.romanizedLyrics ?? null} sourceProvider={sourceProvider} sourceTrackId={sourceTrackId} />
               </div>
             </div>
           )}
         </div>
 
-        <div className="shrink-0 pt-[clamp(1.25rem,3vh,2rem)]">
+        <div className="shrink-0 pt-[clamp(0.875rem,2.4vh,1.5rem)]">
           <Slider
             accentColor={artworkPalette.accent}
-            className="[&>div]:h-1.5"
+            aria-label="播放进度"
             disabled={!durationMs || !canSeekPlayback}
             max={durationMs || 1}
             onChange={(event) => setSeekDraft(Number(event.target.value))}
             onKeyUp={commitSeek}
             onPointerUp={commitSeek}
+            trackClassName="immersive-slider-track h-[5px]"
             value={positionMs}
           />
-          <div className="mt-2 grid grid-cols-3 items-center text-xs tabular-nums text-white/58">
+          <div className="mt-1.5 grid grid-cols-3 items-center text-xs tabular-nums text-foreground-muted">
             <span>{formatDuration(positionMs)}</span>
             <QualityBadge
               canAdjust={canAdjustAudioQualityForTrack(currentTrack)}
+              className="justify-self-center"
               fallbackLabel={resolveTrackQualityDisplay(currentTrack)?.label ?? null}
               variant="capsule"
               popoverPlacement="center"
@@ -519,17 +540,17 @@ function MobileImmersivePlayer({
         </div>
       </div>
 
-      <footer className="shrink-0 pt-[clamp(1.25rem,3vh,2rem)]">
-        <div className="flex items-center justify-center gap-4">
-          <TransportButton accentColor={artworkPalette.accent} ariaLabel="上一首" disabled={controlsDisabled} onClick={onPrev}>
-            <svg aria-hidden="true" fill="currentColor" height="20" viewBox="0 0 24 24" width="20"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>
+      <footer className="shrink-0 pt-[clamp(1rem,2.5vh,1.5rem)]">
+        <div className="flex items-center justify-center gap-6">
+          <TransportButton ariaLabel="上一首" disabled={controlsDisabled} onClick={onPrev}>
+            <svg aria-hidden="true" fill="currentColor" height="22" viewBox="0 0 24 24" width="22"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>
           </TransportButton>
           <button
             aria-label={isPlaying ? "暂停" : "播放"}
-            className="inline-flex h-12 w-12 items-center justify-center rounded-full text-white shadow-md transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="immersive-play-button inline-flex h-12 w-12 items-center justify-center rounded-full shadow-sm transition-transform duration-250 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40"
             disabled={controlsDisabled}
             onClick={onTogglePlay}
-            style={{ backgroundColor: artworkPalette.accent }}
+            style={{ backgroundColor: artworkPalette.accent, color: "#ffffff" }}
             title={isPlaying ? "暂停" : "播放"}
             type="button"
           >
@@ -539,19 +560,51 @@ function MobileImmersivePlayer({
               <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 24 24" width="18" className="translate-x-[0.5px]"><path d="M8 5v14l11-7z" /></svg>
             )}
           </button>
-          <TransportButton accentColor={artworkPalette.accent} ariaLabel="下一首" disabled={controlsDisabled} onClick={onNext}>
-            <svg aria-hidden="true" fill="currentColor" height="20" viewBox="0 0 24 24" width="20"><path d="M6 18l8.5-6L6 6zm10-12v12h2V6z" /></svg>
+          <TransportButton ariaLabel="下一首" disabled={controlsDisabled} onClick={onNext}>
+            <svg aria-hidden="true" fill="currentColor" height="22" viewBox="0 0 24 24" width="22"><path d="M6 18l8.5-6L6 6zm10-12v12h2V6z" /></svg>
           </TransportButton>
         </div>
 
-        <div className="mt-5 flex items-center gap-3 px-2 text-white/62" style={{ color: artworkPalette.accent }}>
+        <div className="mt-4 flex items-center gap-3 px-1 text-foreground-muted">
           <SpeakerGlyph volume={volume} />
-          <Slider accentColor={artworkPalette.accent} className="[&>div]:h-1" max={1} onChange={(event) => applyVolume(Number(event.target.value))} step={0.01} value={volume} />
+          <Slider
+            accentColor={artworkPalette.accent}
+            aria-label="音量"
+            max={1}
+            onChange={(event) => applyVolume(Number(event.target.value))}
+            step={0.01}
+            trackClassName="immersive-slider-track h-1"
+            value={volume}
+          />
         </div>
 
-        <div className="mt-5 grid grid-cols-3 items-center justify-items-center" style={{ color: artworkPalette.accent }}>
-          <button aria-label="歌词" className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-foreground-muted transition-colors hover:bg-white/10 active:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80" data-testid="immersive-player-lyrics-button" onClick={() => onSetMobileView("lyrics")} title="歌词" type="button"><LyricsGlyph /></button>
-          <button aria-label="播放顺序" className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-foreground-muted transition-colors hover:bg-white/10 active:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:opacity-35" data-testid="immersive-player-playback-mode-button" disabled={!canControlPlayback} onClick={() => void onCyclePlaybackMode()} style={{ color: artworkPalette.accent }} title="播放顺序" type="button"><PlaybackModeIcon mode={playbackMode} /></button>
+        <div className="mt-4 grid grid-cols-3 items-center justify-items-center">
+          <button
+            aria-label={mobileView === "lyrics" ? "返回封面" : "歌词"}
+            aria-pressed={mobileView === "lyrics"}
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors duration-250 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              mobileView === "lyrics"
+                ? "immersive-footer-btn--active text-foreground"
+                : "text-foreground-muted hover:bg-white/10 hover:text-foreground"
+            }`}
+            data-testid="immersive-player-lyrics-button"
+            onClick={() => onSetMobileView(mobileView === "lyrics" ? "artwork" : "lyrics")}
+            title={mobileView === "lyrics" ? "返回封面" : "歌词"}
+            type="button"
+          >
+            <LyricsGlyph />
+          </button>
+          <button
+            aria-label="播放顺序"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-foreground-muted transition-colors duration-250 ease-out hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-35"
+            data-testid="immersive-player-playback-mode-button"
+            disabled={!canControlPlayback}
+            onClick={() => void onCyclePlaybackMode()}
+            title="播放顺序"
+            type="button"
+          >
+            <PlaybackModeIcon mode={playbackMode} />
+          </button>
           <PlayerQueueDrawer
             roomId={roomId}
             accentColor={artworkPalette.accent}
@@ -690,42 +743,42 @@ function DesktopImmersivePlayer({
       </div>
 
       <div className="mt-5 flex items-center gap-3">
-        <span className="w-9 shrink-0 text-xs tabular-nums text-white/45">{formatDuration(positionMs)}</span>
+        <span className="w-9 shrink-0 text-xs tabular-nums text-foreground-muted">{formatDuration(positionMs)}</span>
         <Slider
           accentColor={artworkPalette.accent}
-          className="[&>div]:h-1"
+          aria-label="播放进度"
           data-testid="immersive-player-seek-slider"
           disabled={!durationMs || !canSeekPlayback}
           max={durationMs || 1}
           onChange={(event) => setSeekDraft(Number(event.target.value))}
           onKeyUp={commitSeek}
           onPointerUp={commitSeek}
+          trackClassName="immersive-slider-track h-1"
           value={positionMs}
         />
-        <span className="w-9 shrink-0 text-right text-xs tabular-nums text-white/45">{formatDuration(durationMs)}</span>
+        <span className="w-9 shrink-0 text-right text-xs tabular-nums text-foreground-muted">{formatDuration(durationMs)}</span>
       </div>
 
       <div className="mt-4 flex items-center justify-center gap-2.5 sm:gap-3.5">
         <button
           aria-label="切换播放模式"
-          className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg text-foreground-muted transition-colors hover:bg-white/10 active:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-35 cursor-pointer"
+          className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg text-foreground-muted transition-colors duration-250 ease-out hover:bg-white/10 active:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-35 cursor-pointer"
           disabled={!canControlPlayback}
           onClick={() => void onCyclePlaybackMode()}
-          style={{ color: artworkPalette.accent }}
           title="切换播放模式"
           type="button"
         >
           <PlaybackModeIcon mode={playbackMode} />
         </button>
-        <TransportButton accentColor={artworkPalette.accent} ariaLabel="上一首" disabled={controlsDisabled} onClick={onPrev}>
+        <TransportButton ariaLabel="上一首" disabled={controlsDisabled} onClick={onPrev}>
           <svg aria-hidden="true" fill="currentColor" height="20" viewBox="0 0 24 24" width="20"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
         </TransportButton>
         <button
           aria-label={isPlaying ? "暂停" : "播放"}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-full text-white shadow-md transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40"
+          className="immersive-play-button inline-flex h-10 w-10 items-center justify-center rounded-full shadow-sm transition-transform duration-250 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40"
           disabled={controlsDisabled}
           onClick={onTogglePlay}
-          style={{ backgroundColor: artworkPalette.accent }}
+          style={{ backgroundColor: artworkPalette.accent, color: "#ffffff" }}
           title={isPlaying ? "暂停" : "播放"}
           type="button"
         >
@@ -735,7 +788,7 @@ function DesktopImmersivePlayer({
             <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 24 24" width="18" className="translate-x-[0.5px]"><path d="M8 5v14l11-7z" /></svg>
           )}
         </button>
-        <TransportButton accentColor={artworkPalette.accent} ariaLabel="下一首" disabled={controlsDisabled} onClick={onNext}>
+        <TransportButton ariaLabel="下一首" disabled={controlsDisabled} onClick={onNext}>
           <svg aria-hidden="true" fill="currentColor" height="20" viewBox="0 0 24 24" width="20"><path d="M6 18l8.5-6L6 6zm10-12v12h2V6z" /></svg>
         </TransportButton>
         <PlayerQueueDrawer
@@ -761,14 +814,15 @@ function DesktopImmersivePlayer({
         />
       </div>
 
-      <div className="mt-4 flex items-center gap-3 px-1 text-white/55" style={{ color: artworkPalette.accent }}>
+      <div className="mt-4 flex items-center gap-3 px-1 text-foreground-muted">
         <SpeakerGlyph volume={volume} />
         <Slider
           accentColor={artworkPalette.accent}
-          className="[&>div]:h-1"
+          aria-label="音量"
           max={1}
           onChange={(event) => applyVolume(Number(event.target.value))}
           step={0.01}
+          trackClassName="immersive-slider-track h-1"
           value={volume}
         />
       </div>
@@ -789,13 +843,11 @@ function TrackDetails({ currentTrack, mobile = false }: { currentTrack: TrackMet
 }
 
 function TransportButton({
-  accentColor,
   ariaLabel,
   children,
   disabled,
   onClick
 }: {
-  accentColor: string;
   ariaLabel: string;
   children: ReactNode;
   disabled: boolean;
@@ -804,10 +856,9 @@ function TransportButton({
   return (
     <button
       aria-label={ariaLabel}
-      className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg text-foreground-muted transition-colors hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground transition-colors duration-250 ease-out hover:bg-white/10 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
       disabled={disabled}
       onClick={onClick}
-      style={{ color: accentColor }}
       title={ariaLabel}
       type="button"
     >
@@ -929,6 +980,7 @@ function ImmersiveVinyl({
 
 function ImmersiveLyrics({
   desktop = false,
+  fallbackTrackId,
   frozen = false,
   isOpen,
   isPlaying,
@@ -941,6 +993,7 @@ function ImmersiveLyrics({
   sourceTrackId
 }: {
   desktop?: boolean;
+  fallbackTrackId?: string;
   frozen?: boolean;
   isOpen: boolean;
   isPlaying: boolean;
@@ -954,7 +1007,11 @@ function ImmersiveLyrics({
 }) {
   const positionMs = useImmersivePositionMs();
   const desktopLyricsContext = useMaybeDesktopLyrics();
-  const trackKey = sourceProvider && sourceTrackId ? `${sourceProvider}:${sourceTrackId}` : sourceTrackId;
+  const trackKey = getLyricsOffsetTrackKey({
+    sourceProvider,
+    sourceTrackId,
+    fallbackTrackId
+  });
   const { offsetMs, setOffset } = useTrackLyricsOffset(trackKey);
   const [plainLyric, setPlainLyric] = useState<string | null>(null);
   const [translatedLyric, setTranslatedLyric] = useState<string | null>(null);

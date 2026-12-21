@@ -13,6 +13,7 @@ import {
   alignRoomLyricLines,
   getRoomLyricDisplayWords,
   getRoomLyricWordProgress,
+  hasChineseLyrics,
   parseRoomLyrics
 } from "@/features/playback/lyrics";
 import { toCssUrlValue } from "@/lib/domain/url-safety";
@@ -53,6 +54,8 @@ export type DesktopLyricsBarProps = {
   /** Optional host drag hook (Tauri native window dragging). */
   onPointerDown?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onScaleChange?: (scale: number) => void;
+  /** When true, the host container height already scales with desktopLyricScale. */
+  windowDrivenScale?: boolean;
 };
 
 /**
@@ -84,12 +87,13 @@ export function DesktopLyricsBar({
   onTogglePlay,
   onNext,
   onClose,
-  onPointerDown
+  onPointerDown,
+  windowDrivenScale = false
 }: DesktopLyricsBarProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textContentRef = useRef<HTMLDivElement | null>(null);
-  const [surfaceHeight, setSurfaceHeight] = useState(76);
+  const [surfaceSize, setSurfaceSize] = useState({ width: 760, height: 80 });
   const [isExpanded, setIsExpanded] = useState(false);
   const [overflowPx, setOverflowPx] = useState(0);
   const [lyricScale, setLyricScale] = useState(
@@ -97,6 +101,8 @@ export function DesktopLyricsBar({
   );
   const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const autoCollapseTimerRef = useRef<number | null>(null);
+  const surfaceHeight = surfaceSize.height;
+  const surfaceWidth = surfaceSize.width;
 
   // Auto-collapse panel after 5 seconds of inactivity
   const resetAutoCollapseTimer = useCallback(() => {
@@ -142,24 +148,38 @@ export function DesktopLyricsBar({
     };
   }, []);
 
-  // Track bar surface height for responsive font scaling
+  // Track bar surface dimensions for responsive font sizing and collision avoidance
   useEffect(() => {
     const root = rootRef.current;
     if (!root || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
-      const height = entries[0]?.contentRect.height;
-      if (height && height > 0) setSurfaceHeight(height);
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.height > 0 && rect.width > 0) {
+        setSurfaceSize((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: rect.width, height: rect.height }
+        );
+      }
     });
     observer.observe(root);
     return () => observer.disconnect();
   }, []);
 
   // Parse lyrics
+  const primaryLyricSource = wordSyncedLyric || plainLyric;
+  const isChineseLyrics = useMemo(() => hasChineseLyrics(primaryLyricSource), [primaryLyricSource]);
   const lines = useMemo(() => parseRoomLyrics(
-    wordSyncedLyric || plainLyric
-  ), [plainLyric, wordSyncedLyric]);
-  const translatedLines = useMemo(() => parseRoomLyrics(translatedLyric), [translatedLyric]);
-  const romanizedLines = useMemo(() => parseRoomLyrics(romanizedLyric), [romanizedLyric]);
+    primaryLyricSource
+  ), [primaryLyricSource]);
+  const translatedLines = useMemo(
+    () => (isChineseLyrics ? [] : parseRoomLyrics(translatedLyric)),
+    [isChineseLyrics, translatedLyric]
+  );
+  const romanizedLines = useMemo(
+    () => (isChineseLyrics ? [] : parseRoomLyrics(romanizedLyric)),
+    [isChineseLyrics, romanizedLyric]
+  );
 
   // High precision position interpolation with requestAnimationFrame (identical to RoomLyricsPanel)
   const [smoothPositionMs, setSmoothPositionMs] = useState(progressMs);
@@ -231,22 +251,36 @@ export function DesktopLyricsBar({
     [lines, romanizedLines]
   );
   const subLineText = useMemo(() => {
-    if (activeIndex < 0) return null;
-    if (showTranslation && alignedTranslatedLines[activeIndex]?.text) {
-      return alignedTranslatedLines[activeIndex].text;
+    if (activeIndex < 0 || isChineseLyrics) return null;
+    if (showTranslation) {
+      const translated = alignedTranslatedLines[activeIndex]?.text?.trim() || null;
+      if (translated && translated !== lineText) return translated;
     }
-    if (showRomanized && alignedRomanizedLines[activeIndex]?.text) {
-      return alignedRomanizedLines[activeIndex].text;
+    if (showRomanized) {
+      const romanized = alignedRomanizedLines[activeIndex]?.text?.trim() || null;
+      if (romanized && romanized !== lineText) return romanized;
     }
     return null;
-  }, [activeIndex, alignedRomanizedLines, alignedTranslatedLines, showRomanized, showTranslation]);
+  }, [activeIndex, alignedRomanizedLines, alignedTranslatedLines, isChineseLyrics, lineText, showRomanized, showTranslation]);
   const hasSubLine = Boolean(subLineText);
+  const isBeforeFirstLine = Boolean(
+    activeIndex === 0 &&
+    activeLine?.timeMs !== null &&
+    activeLine?.timeMs !== undefined &&
+    effectivePositionMs < activeLine.timeMs
+  );
 
-  // Dynamic font sizing based on scale setting
+  // Compute font sizing bounded strictly by available bar height so text never
+  // clips vertically when the user changes lyricScale or resizes the window.
+  const availableHeight = Math.max(44, surfaceHeight - 10);
+  const effectiveScale = windowDrivenScale ? 1 : lyricScale;
+  const maxBaseForTwoLines = Math.floor((availableHeight - 6) / 2.02);
+  const maxBaseForSingleLine = Math.floor(availableHeight * 0.66);
   const baseFontSize = hasSubLine
-    ? Math.round(Math.min(90, Math.max(16, surfaceHeight * 0.30 * lyricScale)))
-    : Math.round(Math.min(110, Math.max(18, surfaceHeight * 0.40 * lyricScale)));
-  const subFontSize = Math.round(Math.max(12, baseFontSize * 0.56));
+    ? Math.round(Math.min(72, maxBaseForTwoLines, Math.max(15, availableHeight * 0.4 * effectiveScale)))
+    : Math.round(Math.min(88, maxBaseForSingleLine, Math.max(18, availableHeight * 0.52 * effectiveScale)));
+  const maxSubSize = Math.max(12, Math.floor((availableHeight - baseFontSize * 1.24 - 6) / 1.32));
+  const subFontSize = Math.round(Math.max(12, Math.min(maxSubSize, baseFontSize * 0.56)));
 
   // Check text overflow for horizontal auto-scrolling
   useEffect(() => {
@@ -266,18 +300,18 @@ export function DesktopLyricsBar({
     observer.observe(container);
     observer.observe(text);
     return () => observer.disconnect();
-  }, [activeIndex, lineText, baseFontSize, subLineText]);
+  }, [activeIndex, lineText, baseFontSize, subLineText, surfaceWidth]);
 
-  // Smooth auto-scroll offset for overflowing lines
+  // Smooth auto-scroll offset for overflowing lines (uses offset-adjusted effectivePositionMs)
   const scrollOffset = useMemo(() => {
     if (overflowPx <= 0 || displayWords.length === 0) return 0;
     const startMs = displayWords[0]?.timeMs ?? 0;
     const lastWord = displayWords[displayWords.length - 1];
     const endMs = (lastWord?.timeMs ?? 0) + (lastWord?.durationMs ?? 1000);
     const duration = Math.max(800, endMs - startMs);
-    const lineProgress = Math.min(1, Math.max(0, (smoothPositionMs - startMs) / duration));
+    const lineProgress = Math.min(1, Math.max(0, (effectivePositionMs - startMs) / duration));
     return -Math.min(overflowPx, Math.round(lineProgress * (overflowPx + 24)));
-  }, [overflowPx, displayWords, smoothPositionMs]);
+  }, [overflowPx, displayWords, effectivePositionMs]);
 
   const message = status === "loading" && !hasLyrics
     ? "正在获取歌词…"
@@ -306,62 +340,83 @@ export function DesktopLyricsBar({
     dragStartPosRef.current = null;
   };
 
+  const showLeftTrackInfo = surfaceWidth >= 560;
+
   return (
     <div
       ref={rootRef}
       aria-label={`桌面歌词：${title}${artist ? ` - ${artist}` : ""}`}
-      className="group relative flex h-full w-full min-w-0 items-center justify-center bg-transparent px-2 md:px-4 py-1 text-white select-none cursor-grab active:cursor-grabbing"
+      className={`desktop-lyrics-surface group relative flex h-full w-full min-w-0 items-center justify-center rounded-2xl px-2 md:px-4 py-1 text-white select-none cursor-grab active:cursor-grabbing transition-[background-color,border-color] duration-250 ease-out ${
+        isExpanded ? "bg-zinc-950/60" : "bg-transparent"
+      }`}
       data-testid="desktop-lyrics-bar"
       onPointerDown={handlePointerDownInternal}
       onPointerUp={handlePointerUpInternal}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") {
+          setIsExpanded(true);
+          resetAutoCollapseTimer();
+        }
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") {
+          if (autoCollapseTimerRef.current) {
+            window.clearTimeout(autoCollapseTimerRef.current);
+            autoCollapseTimerRef.current = null;
+          }
+          setIsExpanded(false);
+        }
+      }}
       onPointerMove={() => {
         if (isExpanded) resetAutoCollapseTimer();
       }}
     >
       {/* Left: Album Cover Thumbnail + Song Name, Artist, and Duration Time (Floating Overlay) */}
-      <div
-        className={`absolute left-2 md:left-3 top-1/2 -translate-y-1/2 z-20 flex max-w-[calc(50vw-4rem)] md:max-w-xs items-center rounded-2xl bg-zinc-950/80 backdrop-blur-md border border-white/10 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.5)] transition-all duration-300 ease-out ${
-          isExpanded
-            ? "opacity-100 scale-100 pointer-events-auto"
-            : "opacity-0 scale-95 pointer-events-none -translate-x-2"
-        }`}
-      >
+      {showLeftTrackInfo ? (
         <div
-          aria-hidden="true"
-          className={`relative h-10 w-10 md:h-11 md:w-11 shrink-0 overflow-hidden rounded-xl border border-white/20 bg-black/40 bg-cover bg-center shadow-[0_4px_16px_rgba(0,0,0,0.6)] transition-transform duration-300 ${
-            isPlaying ? "scale-100" : "scale-95 opacity-80"
+          className={`absolute left-2 md:left-3 top-1/2 -translate-y-1/2 z-20 flex max-w-[14rem] items-center rounded-xl bg-zinc-950/88 backdrop-blur-md border-[0.5px] border-white/15 px-2.5 py-1.5 shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-[opacity,transform] duration-250 ease-out ${
+            isExpanded
+              ? "opacity-100 scale-100 pointer-events-auto"
+              : "opacity-0 scale-95 pointer-events-none -translate-x-2"
           }`}
-          style={{
-            backgroundImage: toCssUrlValue(artworkUrl)
-          }}
-          title={artist ? `${title} - ${artist}` : title}
         >
-          {!artworkUrl ? (
-            <div className="grid h-full w-full place-items-center text-white/50">
-              <MusicNoteIcon />
-            </div>
-          ) : null}
-        </div>
+          <div
+            aria-hidden="true"
+            className={`relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border-[0.5px] border-white/15 bg-black/40 bg-cover bg-center transition-transform duration-250 ease-out ${
+              isPlaying ? "scale-100" : "scale-95 opacity-80"
+            }`}
+            style={{
+              backgroundImage: toCssUrlValue(artworkUrl)
+            }}
+            title={artist ? `${title} - ${artist}` : title}
+          >
+            {!artworkUrl ? (
+              <div className="grid h-full w-full place-items-center text-white/60">
+                <MusicNoteIcon />
+              </div>
+            ) : null}
+          </div>
 
-        {/* Track Title, Artist, and Playback Time */}
-        <div className="ml-2.5 flex min-w-0 flex-col justify-center text-left leading-tight">
-          <span className="truncate text-xs md:text-sm font-bold text-white max-w-[8.5rem] md:max-w-[11rem]">
-            {title || "等待选择歌曲"}
-          </span>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-white/75 truncate max-w-[8.5rem] md:max-w-[11rem]">
-            {artist ? <span className="truncate">{artist}</span> : null}
-            <span className="shrink-0 tabular-nums text-white/50 font-medium">
-              <span>{formatDuration(smoothPositionMs)}</span>
-              {durationMs ? ` / ${formatDuration(durationMs)}` : ""}
+          {/* Track Title, Artist, and Playback Time */}
+          <div className="ml-2 flex min-w-0 flex-col justify-center text-left leading-tight">
+            <span className="truncate text-xs font-semibold text-white">
+              {title || "等待选择歌曲"}
             </span>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-white/75 truncate">
+              {artist ? <span className="truncate">{artist}</span> : null}
+              <span className="shrink-0 tabular-nums text-white/55 font-medium">
+                <span>{formatDuration(smoothPositionMs)}</span>
+                {durationMs ? ` / ${formatDuration(durationMs)}` : ""}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Center: Pure Karaoke Lyric Line with Smooth Horizontal Auto-Scrolling (Layout Never Shifts) */}
       <div
         ref={containerRef}
-        className="relative z-10 flex h-full w-full min-w-0 flex-col justify-center items-center overflow-hidden px-4 md:px-6 text-center select-none"
+        className="relative z-10 flex h-full w-full min-w-0 flex-col justify-center items-center overflow-hidden px-3 md:px-5 text-center select-none"
         data-testid="desktop-lyrics-line"
       >
         {/* Main Lyric Line Wrapper */}
@@ -369,9 +424,10 @@ export function DesktopLyricsBar({
           ref={textContentRef}
           className={`whitespace-nowrap ${
             overflowPx > 0 ? "self-start text-left" : "self-center text-center"
-          } font-bold tracking-tight text-white leading-tight`}
+          } font-bold tracking-tight text-white leading-[1.22]`}
           style={{
             fontSize: `${baseFontSize}px`,
+            filter: "drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 1px rgba(0, 0, 0, 0.92))",
             transform: overflowPx > 0 && scrollOffset !== 0 ? `translateX(${scrollOffset}px)` : undefined
           }}
         >
@@ -380,7 +436,18 @@ export function DesktopLyricsBar({
               if (!word.text.trim()) {
                 return (
                   <span
-                    className="inline whitespace-pre opacity-30 text-white font-bold"
+                    className="inline whitespace-pre opacity-[0.55] text-white font-bold"
+                    key={`${displayLineKey}:${wordIndex}`}
+                  >
+                    {word.text}
+                  </span>
+                );
+              }
+
+              if (isBeforeFirstLine) {
+                return (
+                  <span
+                    className="inline-block whitespace-pre opacity-80 text-white font-bold"
                     key={`${displayLineKey}:${wordIndex}`}
                   >
                     {word.text}
@@ -402,7 +469,7 @@ export function DesktopLyricsBar({
               if (progress <= 0) {
                 return (
                   <span
-                    className="inline-block whitespace-pre opacity-30 text-white font-bold"
+                    className="inline-block whitespace-pre opacity-[0.55] text-white font-bold"
                     key={`${displayLineKey}:${wordIndex}`}
                   >
                     {word.text}
@@ -416,7 +483,7 @@ export function DesktopLyricsBar({
                   className="inline-block whitespace-pre text-transparent font-bold"
                   key={`${displayLineKey}:${wordIndex}`}
                   style={{
-                    backgroundImage: `linear-gradient(to right, rgb(255 255 255) 0%, rgb(255 255 255) ${fillPercent}, rgb(255 255 255 / 0.3) ${fillPercent}, rgb(255 255 255 / 0.3) 100%)`,
+                    backgroundImage: `linear-gradient(to right, currentColor 0%, currentColor ${fillPercent}, color-mix(in oklab, currentColor 55%, transparent) ${fillPercent}, color-mix(in oklab, currentColor 55%, transparent) 100%)`,
                     backgroundClip: "text",
                     WebkitBackgroundClip: "text",
                     WebkitBoxDecorationBreak: "clone",
@@ -430,7 +497,7 @@ export function DesktopLyricsBar({
           ) : (
             <span
               className={`block truncate ${
-                status === "loading" ? "animate-pulse text-white/70" : "text-white/85"
+                status === "loading" ? "animate-pulse text-white/75" : "text-white/90"
               }`}
             >
               {message}
@@ -441,8 +508,11 @@ export function DesktopLyricsBar({
         {/* Translation / Romanization Sub-line */}
         {hasSubLine ? (
           <div
-            className="mt-1 max-w-full truncate text-white/75 font-medium tracking-wide"
-            style={{ fontSize: `${subFontSize}px` }}
+            className="mt-1 max-w-full truncate text-white/82 font-medium leading-[1.3] tracking-wide"
+            style={{
+              fontSize: `${subFontSize}px`,
+              filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85))"
+            }}
           >
             {subLineText}
           </div>
@@ -451,13 +521,13 @@ export function DesktopLyricsBar({
 
       {/* Right: Floating Controls (Floating Overlay) */}
       <div
-        className={`absolute right-2 md:right-3 top-1/2 -translate-y-1/2 z-20 flex shrink-0 items-center rounded-full bg-zinc-950/80 backdrop-blur-md border border-white/10 px-2 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.5)] cursor-default transition-all duration-300 ease-out ${
+        className={`absolute right-2 md:right-3 top-1/2 -translate-y-1/2 z-20 flex shrink-0 items-center rounded-full bg-zinc-950/88 backdrop-blur-md border-[0.5px] border-white/15 px-1.5 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.45)] cursor-default transition-[opacity,transform] duration-250 ease-out ${
           isExpanded
             ? "opacity-100 scale-100 pointer-events-auto"
             : "opacity-0 scale-95 pointer-events-none translate-x-2"
         }`}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1" onClick={resetAutoCollapseTimer}>
           {/* Playback Transport: Prev, Play/Pause, Next */}
           <TransportButton disabled={!canControl} label="上一首" onClick={onPrev}>
             <PrevIcon />
@@ -475,13 +545,14 @@ export function DesktopLyricsBar({
           </TransportButton>
 
           {/* Translation toggle (译) */}
-          {translatedLines.length > 0 && onToggleTranslation ? (
+          {!isChineseLyrics && translatedLines.length > 0 && onToggleTranslation ? (
             <button
               aria-label="切换翻译"
-              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold border-[0.5px] transition cursor-pointer ${
+              aria-pressed={showTranslation}
+              className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-medium border-[0.5px] transition-colors duration-250 ease-out cursor-pointer ${
                 showTranslation
-                  ? "border-white/35 bg-white/20 text-white shadow-xs"
-                  : "border-white/10 bg-black/20 text-white/70 hover:bg-white/15 hover:text-white"
+                  ? "border-white/35 bg-white/20 text-white"
+                  : "border-white/15 bg-black/20 text-white/70 hover:bg-white/15 hover:text-white"
               }`}
               onClick={onToggleTranslation}
               title={showTranslation ? "隐藏歌词翻译" : "显示歌词翻译"}
@@ -492,13 +563,14 @@ export function DesktopLyricsBar({
           ) : null}
 
           {/* Romanization toggle (音) */}
-          {romanizedLines.length > 0 && onToggleRomanized ? (
+          {!isChineseLyrics && romanizedLines.length > 0 && onToggleRomanized ? (
             <button
               aria-label="切换罗马音"
-              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold border-[0.5px] transition cursor-pointer ${
+              aria-pressed={showRomanized}
+              className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-medium border-[0.5px] transition-colors duration-250 ease-out cursor-pointer ${
                 showRomanized
-                  ? "border-white/35 bg-white/20 text-white shadow-xs"
-                  : "border-white/10 bg-black/20 text-white/70 hover:bg-white/15 hover:text-white"
+                  ? "border-white/35 bg-white/20 text-white"
+                  : "border-white/15 bg-black/20 text-white/70 hover:bg-white/15 hover:text-white"
               }`}
               onClick={onToggleRomanized}
               title={showRomanized ? "隐藏罗马音" : "显示罗马音"}
@@ -511,7 +583,7 @@ export function DesktopLyricsBar({
           {/* Close Button */}
           <button
             aria-label="关闭桌面歌词"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/10 bg-black/20 text-white/70 transition hover:border-red-400/50 hover:bg-red-500/30 hover:text-red-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full border-[0.5px] border-white/15 bg-black/20 text-white/70 transition-colors duration-250 ease-out hover:border-red-400/50 hover:bg-red-500/30 hover:text-red-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             onClick={onClose}
             title="关闭桌面歌词"
             type="button"
@@ -540,12 +612,12 @@ function TransportButton({
   return (
     <button
       aria-label={label}
-      className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer ${
+      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full transition-colors duration-250 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
         disabled
           ? "cursor-not-allowed opacity-30 text-white/30"
           : primary
-            ? "bg-white text-zinc-950 shadow-lg hover:bg-white/90 hover:scale-105 active:scale-95"
-            : "border border-white/10 bg-black/20 text-white/80 hover:bg-white/20 hover:text-white active:scale-95"
+            ? "bg-white text-zinc-950 shadow-sm hover:bg-white/90 active:scale-95"
+            : "border-[0.5px] border-white/15 bg-black/20 text-white/80 hover:bg-white/20 hover:text-white active:scale-95"
       }`}
       disabled={disabled}
       onClick={onClick}

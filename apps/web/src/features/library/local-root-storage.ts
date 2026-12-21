@@ -6,8 +6,11 @@ import type {
 } from "./directory-handle";
 import { getNativeStorageDirectory, hasNativeStorage } from "./native-storage";
 import type { LocalPlaylistTrackRecord } from "@/features/playlist/local-playlist-mappers";
+import { invokeTauri, isTauriRuntime } from "@/lib/desktop/tauri";
+import { apiBaseUrl } from "@/lib/network/api-client";
 import type { ProviderAudioQuality } from "@/lib/network/soqaro-api";
 
+export const localRootStorageChangingEvent = "soqaro-local-root-storage-changing";
 export const localRootStorageChangedEvent = "soqaro-local-root-storage-changed";
 
 const HANDLE_DB_NAME = "soqaro-local-root-v1";
@@ -16,6 +19,7 @@ const HANDLE_RECORD_KEY = "root";
 const REPOSITORY_DIR = ".soqaro";
 const CACHE_AUDIO_SEGMENTS = [REPOSITORY_DIR, "cache", "audio"] as const;
 const MAX_CACHED_AUDIO_BYTES = 120 * 1024 * 1024;
+const CACHED_AUDIO_EXTENSIONS = ["m4a", "mp3", "flac", "ogg", "webm", "wav", "aac", "opus"] as const;
 
 const AUDIO_FILE_EXTENSIONS = new Set([
   "mp3",
@@ -35,10 +39,21 @@ const OTHER_FILE_PREFIXES = [
   ".soqaro/cache/previews/"
 ];
 
+const MANAGED_SAVED_AUDIO_PREFIXES = [
+  ".soqaro/library/audio/",
+  ".soqaro/library/sources/"
+];
+
 type DirectoryPickerWindow = Window & {
   showDirectoryPicker?: (options?: {
     mode?: "read" | "readwrite";
   }) => Promise<RepositoryDirectoryHandle>;
+};
+
+type NativeDownloadResponse = {
+  dataBase64: string;
+  contentType: string;
+  contentLength: number;
 };
 
 export type LocalRootStorageState = {
@@ -57,6 +72,7 @@ export type LocalRootStorageStats = {
   cache: LocalStorageBucketStats;
   saved: LocalStorageBucketStats;
   other: LocalStorageBucketStats;
+  external: LocalStorageBucketStats;
 };
 
 export type LocalRootCleanResult = {
@@ -123,6 +139,23 @@ export function parseAudioFileNameMetadata(fileName: string): {
   };
 }
 
+function shortStableHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function sanitizeCacheTrackId(trackId: string): string {
+  const sanitized = trackId.replace(/[^a-z0-9_-]/gi, "_");
+  if (sanitized.length <= 96) {
+    return sanitized;
+  }
+  return `${sanitized.slice(0, 87)}_${shortStableHash(trackId)}`;
+}
+
 export function buildCachedAudioFileName(
   provider: string,
   trackId: string,
@@ -130,15 +163,65 @@ export function buildCachedAudioFileName(
   mimeType?: string | null
 ): string {
   const safeProvider = provider.replace(/[^a-z0-9_-]/gi, "_");
-  const safeId = trackId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 96);
+  const safeId = sanitizeCacheTrackId(trackId);
   const safeQuality = quality.replace(/[^a-z0-9_-]/gi, "_");
   const ext = inferAudioExtensionFromMime(mimeType);
   return `${safeProvider}_${safeId}_${safeQuality}.${ext}`;
 }
 
+export function isDirectCacheEligibleUrl(url: string, useCredentials: boolean): boolean {
+  if (useCredentials) return false;
+  const trimmed = url.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("data:")
+  ) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (apiBaseUrl) {
+    try {
+      const apiOrigin = new URL(apiBaseUrl).origin;
+      if (parsed.origin === apiOrigin && parsed.pathname.startsWith("/v1/")) {
+        return false;
+      }
+    } catch {
+      if (trimmed.startsWith(`${apiBaseUrl}/v1/`)) {
+        return false;
+      }
+    }
+  }
+
+  if (typeof window !== "undefined" && window.location?.origin) {
+    if (parsed.origin === window.location.origin && parsed.pathname.startsWith("/v1/")) {
+      return false;
+    }
+  }
+
+  if (parsed.protocol === "https:") {
+    return true;
+  }
+
+  if (parsed.protocol === "http:") {
+    const host = parsed.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost";
+  }
+
+  return false;
+}
+
 export function classifyLocalRootRelativePath(
   relativePath: string
-): "cache" | "saved" | "other" | null {
+): "cache" | "saved" | "other" | "external" | null {
   const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!normalized) return null;
   if (OTHER_FILE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
@@ -147,14 +230,14 @@ export function classifyLocalRootRelativePath(
   if (normalized.startsWith(".soqaro/cache/")) {
     return "cache";
   }
-  if (normalized.startsWith(".soqaro/library/audio/")) {
+  if (MANAGED_SAVED_AUDIO_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
     return "saved";
   }
   if (normalized.startsWith(".soqaro/")) {
     return null;
   }
   const fileName = normalized.split("/").pop() ?? normalized;
-  return isSupportedAudioFileName(fileName) ? "saved" : null;
+  return isSupportedAudioFileName(fileName) ? "external" : null;
 }
 
 function openHandleDb(): Promise<IDBDatabase> {
@@ -239,7 +322,7 @@ async function getActiveRootDirectory(): Promise<{
 
 async function queryHandlePermission(
   handle: RepositoryDirectoryHandle,
-  mode: "read" | "readwrite" = "read"
+  mode: "read" | "readwrite" = "readwrite"
 ): Promise<PermissionState | null> {
   if (typeof handle.queryPermission !== "function") {
     return "granted";
@@ -316,6 +399,32 @@ async function walkDirectoryFiles(
   }
 }
 
+/**
+ * Verifies that a writable local disk root directory is configured and ready.
+ * Never falls back to OPFS or browser media storage.
+ */
+export async function initializeLocalRootStorage(): Promise<boolean> {
+  if (hasNativeStorage()) {
+    const root = await getActiveRootDirectory();
+    if (!root) {
+      throw new Error("无法打开应用存储根目录。");
+    }
+    await root.handle.getDirectoryHandle(REPOSITORY_DIR, { create: true });
+    return true;
+  }
+
+  const root = await getActiveRootDirectory();
+  if (!root) return false;
+
+  const permission = await queryHandlePermission(root.handle, "readwrite");
+  if (permission !== "granted") {
+    return false;
+  }
+
+  await root.handle.getDirectoryHandle(REPOSITORY_DIR, { create: true });
+  return true;
+}
+
 export async function getLocalRootStorageState(): Promise<LocalRootStorageState> {
   const fixedRoot = hasNativeStorage();
   const supported = supportsLocalRootDirectoryPicker();
@@ -329,7 +438,7 @@ export async function getLocalRootStorageState(): Promise<LocalRootStorageState>
         permission: null
       };
     }
-    const permission = await queryHandlePermission(root.handle, "read");
+    const permission = await queryHandlePermission(root.handle, "readwrite");
     return {
       supported,
       fixedRoot,
@@ -359,13 +468,19 @@ export async function chooseLocalRootDirectory(): Promise<string> {
   }
 
   const handle = await picker({ mode: "readwrite" });
-  await writeStoredBrowserDirectoryHandle(handle);
-  // Ensure `.soqaro` marker folder exists so the directory layout matches desktop/legacy roots.
-  await ensureSubdirectory(handle, [REPOSITORY_DIR], true);
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(localRootStorageChangedEvent));
+    window.dispatchEvent(new Event(localRootStorageChangingEvent));
   }
-  return handle.name;
+  try {
+    await writeStoredBrowserDirectoryHandle(handle);
+    // Ensure `.soqaro` marker folder exists on disk immediately.
+    await handle.getDirectoryHandle(REPOSITORY_DIR, { create: true });
+    return handle.name;
+  } finally {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(localRootStorageChangedEvent));
+    }
+  }
 }
 
 export async function requestLocalRootDirectoryPermission(
@@ -386,7 +501,8 @@ export async function getLocalRootStorageStats(
   const stats: LocalRootStorageStats = {
     cache: { fileCount: 0, bytes: 0 },
     saved: { fileCount: 0, bytes: 0 },
-    other: { fileCount: 0, bytes: 0 }
+    other: { fileCount: 0, bytes: 0 },
+    external: { fileCount: 0, bytes: 0 }
   };
 
   const root = await getActiveRootDirectory();
@@ -476,34 +592,19 @@ export async function clearLocalRootSavedAudio(): Promise<LocalRootCleanResult> 
   let deletedEntryCount = 0;
   let failedEntryCount = 0;
 
-  // 1. Managed audio directory inside .soqaro/library/audio
-  const managedAudioDir = await ensureSubdirectory(
-    root.handle,
+  // Only remove Soqaro-managed audio files inside `.soqaro/library/*`.
+  // User-owned audio files placed directly in the selected root directory are never deleted.
+  const managedPaths: ReadonlyArray<readonly string[]> = [
     [REPOSITORY_DIR, "library", "audio"],
-    false
-  );
-  if (managedAudioDir) {
-    const managedResult = await clearDirectoryChildren(managedAudioDir);
+    [REPOSITORY_DIR, "library", "sources"]
+  ];
+
+  for (const segments of managedPaths) {
+    const dir = await ensureSubdirectory(root.handle, segments, false);
+    if (!dir) continue;
+    const managedResult = await clearDirectoryChildren(dir);
     deletedEntryCount += managedResult.deletedEntryCount;
     failedEntryCount += managedResult.failedEntryCount;
-  }
-
-  // 2. Top-level audio files inside user-selected browser root (never touched on fixed desktop root)
-  if (!root.fixedRoot && typeof root.handle.values === "function") {
-    const topLevelAudioNames: string[] = [];
-    for await (const entry of root.handle.values()) {
-      if (entry.kind === "file" && isSupportedAudioFileName(entry.name)) {
-        topLevelAudioNames.push(entry.name);
-      }
-    }
-    for (const name of topLevelAudioNames) {
-      try {
-        await root.handle.removeEntry(name);
-        deletedEntryCount += 1;
-      } catch {
-        failedEntryCount += 1;
-      }
-    }
   }
 
   if (typeof window !== "undefined") {
@@ -555,7 +656,8 @@ export async function scanLocalRootTracks(
     root.handle,
     "",
     async (relativePath, fileHandle) => {
-      if (classifyLocalRootRelativePath(relativePath) !== "saved") return;
+      const bucket = classifyLocalRootRelativePath(relativePath);
+      if (bucket !== "saved" && bucket !== "external") return;
       const meta = parseAudioFileNameMetadata(fileHandle.name);
       let modifiedIso = new Date().toISOString();
       try {
@@ -643,12 +745,11 @@ export async function readCachedTrackAudioFile(
   const cacheAudioDir = await ensureSubdirectory(root.handle, CACHE_AUDIO_SEGMENTS, false);
   if (!cacheAudioDir) return null;
 
-  const candidateExts = ["m4a", "mp3", "flac", "ogg", "webm", "wav"] as const;
   const safeProvider = provider.replace(/[^a-z0-9_-]/gi, "_");
-  const safeId = trackId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 96);
+  const safeId = sanitizeCacheTrackId(trackId);
   const safeQuality = quality.replace(/[^a-z0-9_-]/gi, "_");
 
-  for (const ext of candidateExts) {
+  for (const ext of CACHED_AUDIO_EXTENSIONS) {
     const fileName = `${safeProvider}_${safeId}_${safeQuality}.${ext}`;
     try {
       const handle = await cacheAudioDir.getFileHandle(fileName, { create: false });
@@ -693,6 +794,9 @@ export async function writeCachedTrackAudioBlob(input: {
     try {
       await writable.write(input.blob);
       await writable.close();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(localRootStorageChangedEvent));
+      }
       return true;
     } catch {
       await writable.abort().catch(() => undefined);
@@ -703,6 +807,68 @@ export async function writeCachedTrackAudioBlob(input: {
   }
 }
 
+function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function fetchDirectAudioBlobWithoutServerProxy(input: {
+  url: string;
+  mimeType?: string | null;
+  signal?: AbortSignal;
+}): Promise<{ blob: Blob; mimeType: string | null } | null> {
+  if (input.signal?.aborted) return null;
+
+  // On Tauri desktop, download third-party HTTPS CDN streams via native Rust reqwest
+  // so CORS is bypassed locally without routing any bytes through the Soqaro server.
+  if (isTauriRuntime() && input.url.startsWith("https://")) {
+    const downloaded = await invokeTauri<NativeDownloadResponse>("download_direct_native", {
+      url: input.url,
+      concurrentParts: 1
+    });
+    if (input.signal?.aborted) return null;
+    if (
+      !downloaded?.dataBase64 ||
+      downloaded.contentLength <= 0 ||
+      downloaded.contentLength > MAX_CACHED_AUDIO_BYTES
+    ) {
+      return null;
+    }
+    const bytes = decodeBase64ToBytes(downloaded.dataBase64);
+    const mimeType = input.mimeType ?? (downloaded.contentType || null);
+    return {
+      blob: new Blob([bytes], { type: mimeType ?? "application/octet-stream" }),
+      mimeType
+    };
+  }
+
+  // On desktop loopback (e.g. local Bilibili proxy) or Web direct CDN URLs,
+  // fetch directly from the source with `cache: "no-store"` so browser HTTP cache is bypassed.
+  const res = await fetch(input.url, {
+    mode: "cors",
+    credentials: "omit",
+    cache: "no-store",
+    signal: input.signal
+  });
+  if (!res.ok) return null;
+  const contentLength = Number(res.headers.get("content-length") ?? "0");
+  if (contentLength > MAX_CACHED_AUDIO_BYTES) return null;
+  const blob = await res.blob();
+  if (input.signal?.aborted || blob.size === 0 || blob.size > MAX_CACHED_AUDIO_BYTES) {
+    return null;
+  }
+  return {
+    blob,
+    mimeType: input.mimeType ?? res.headers.get("content-type")
+  };
+}
+
+const inFlightCacheWrites = new Map<string, Promise<boolean>>();
+
 export async function cacheDirectStreamToLocalRoot(input: {
   provider: string;
   trackId: string;
@@ -710,36 +876,58 @@ export async function cacheDirectStreamToLocalRoot(input: {
   url: string;
   useCredentials: boolean;
   mimeType?: string | null;
+  overwrite?: boolean;
   signal?: AbortSignal;
-}): Promise<void> {
-  // Skip if no writable local root directory is currently authorized.
-  const root = await getActiveRootDirectory();
-  if (!root) return;
-  const permission = await queryHandlePermission(root.handle, "readwrite");
-  if (permission !== "granted") return;
-
-  // Skip if already cached.
-  const existing = await readCachedTrackAudioFile(input.provider, input.trackId, input.quality);
-  if (existing) return;
-
-  try {
-    const res = await fetch(input.url, {
-      credentials: input.useCredentials ? "include" : "omit",
-      signal: input.signal
-    });
-    if (!res.ok) return;
-    const contentLength = Number(res.headers.get("content-length") ?? "0");
-    if (contentLength > MAX_CACHED_AUDIO_BYTES) return;
-    const blob = await res.blob();
-    if (input.signal?.aborted || blob.size === 0) return;
-    await writeCachedTrackAudioBlob({
-      provider: input.provider,
-      trackId: input.trackId,
-      quality: input.quality,
-      blob,
-      mimeType: input.mimeType ?? res.headers.get("content-type")
-    });
-  } catch {
-    // Ignore CORS-blocked third-party CDN fetches; direct <audio> playback stays unaffected.
+}): Promise<boolean> {
+  // Never route cache writes through Soqaro server proxy endpoints.
+  if (!isDirectCacheEligibleUrl(input.url, input.useCredentials)) {
+    return false;
   }
+
+  const dedupeKey = `${input.provider}:${input.trackId}:${input.quality}`;
+  const existingWrite = inFlightCacheWrites.get(dedupeKey);
+  if (existingWrite) {
+    return existingWrite;
+  }
+
+  const writePromise = (async () => {
+    // Skip if no writable local root directory is currently authorized.
+    const root = await getActiveRootDirectory();
+    if (!root) return false;
+    const permission = await queryHandlePermission(root.handle, "readwrite");
+    if (permission !== "granted") return false;
+
+    // Skip if already cached on local disk unless explicitly overwriting a bad cache entry.
+    if (!input.overwrite) {
+      const existing = await readCachedTrackAudioFile(input.provider, input.trackId, input.quality);
+      if (existing) return true;
+    }
+
+    try {
+      const fetched = await fetchDirectAudioBlobWithoutServerProxy({
+        url: input.url,
+        mimeType: input.mimeType,
+        signal: input.signal
+      });
+      if (!fetched) return false;
+      return await writeCachedTrackAudioBlob({
+        provider: input.provider,
+        trackId: input.trackId,
+        quality: input.quality,
+        blob: fetched.blob,
+        mimeType: fetched.mimeType
+      });
+    } catch {
+      // Third-party CDNs without CORS headers cannot be read by browser JS;
+      // never fall back to server proxy or browser storage.
+      return false;
+    }
+  })().finally(() => {
+    if (inFlightCacheWrites.get(dedupeKey) === writePromise) {
+      inFlightCacheWrites.delete(dedupeKey);
+    }
+  });
+
+  inFlightCacheWrites.set(dedupeKey, writePromise);
+  return writePromise;
 }

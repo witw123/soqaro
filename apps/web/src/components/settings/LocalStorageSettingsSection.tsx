@@ -26,6 +26,7 @@ export function LocalStorageManagementCard() {
   const [cachedFileCount, setCachedFileCount] = useState(0);
   const [savedBytes, setSavedBytes] = useState(0);
   const [savedTrackCount, setSavedTrackCount] = useState(0);
+  const [externalTrackCount, setExternalTrackCount] = useState(0);
   const [otherBytes, setOtherBytes] = useState(0);
   const [otherFileCount, setOtherFileCount] = useState(0);
   const [pendingAction, setPendingAction] = useState<
@@ -51,6 +52,7 @@ export function LocalStorageManagementCard() {
     setCacheBytes(stats.cache.bytes);
     setSavedTrackCount(stats.saved.fileCount);
     setSavedBytes(stats.saved.bytes);
+    setExternalTrackCount(stats.external.fileCount);
     setOtherFileCount(stats.other.fileCount);
     setOtherBytes(stats.other.bytes);
     setLoaded(true);
@@ -153,8 +155,8 @@ export function LocalStorageManagementCard() {
   const cleanSaved = () => {
     if (pending) return;
     setConfirmDialog({
-      title: "清理本地歌曲",
-      description: "确定删除已保存到 Soqaro 根目录的本地音频文件吗？此操作无法撤销。",
+      title: "清理已保存音频",
+      description: "确定删除 .soqaro 目录内已保存的音频文件吗？你放在根目录里的原音乐文件不会被删除。",
       confirmLabel: "删除",
       onConfirm: async () => {
         setPendingAction("clean-saved");
@@ -167,7 +169,7 @@ export function LocalStorageManagementCard() {
               ? `已删除 ${result.deletedEntryCount} 首本地歌曲，${result.failedEntryCount} 首未能删除。`
               : result.deletedEntryCount > 0
                 ? `已删除 ${result.deletedEntryCount} 首本地歌曲。`
-                : "没有发现本地歌曲。"
+                : "没有发现 .soqaro 内已保存的音频。"
           );
         } catch (error) {
           setMessage(error instanceof Error ? error.message : "清理本地歌曲失败，请重试。");
@@ -282,9 +284,13 @@ export function LocalStorageManagementCard() {
           }
         />
         <StorageBucketCard
-          actionLabel="清理本地歌曲"
+          actionLabel="清理已保存音频"
           dataTestId="local-storage-saved"
-          description="根目录与已保存的本地音频"
+          description={
+            externalTrackCount > 0
+              ? `.soqaro 内音频（另检测到 ${externalTrackCount} 首根目录原文件，清理不会删除原文件）`
+              : ".soqaro 内已保存音频（不删除根目录原文件）"
+          }
           disabled={pending || !loaded || state?.permission !== "granted" || savedTrackCount === 0}
           label="本地歌曲"
           onClean={cleanSaved}

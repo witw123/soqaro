@@ -29,7 +29,8 @@ commands.allow = [
 
 [[permission]]
 identifier = "allow-native-download"
-description = "Allow direct native CDN downloads"
+description = "Allow direct native CDN downloads and local Bilibili loopback playback"
 commands.allow = [
-    "download_direct_native"
+    "download_direct_native",
+    "prepare_bilibili_audio"
 ]

@@ -163,12 +163,34 @@ class NativeDirectory implements RepositoryDirectoryHandle {
   }
 }
 
+const verbatimPathPrefix = "\\\\?\\";
+const verbatimUncPathPrefix = "\\\\?\\UNC\\";
+
+/**
+ * Windows `canonicalize()` returns verbatim long-path strings (`\\?\E:\...`).
+ * Strip that Win32 prefix for display while keeping native storage calls on
+ * relative `.soqaro/...` paths.
+ */
+export function formatNativeStorageRootName(path: string): string {
+  const trimmed = path.trim();
+  if (trimmed.startsWith(verbatimUncPathPrefix)) {
+    return `\\\\${trimmed.slice(verbatimUncPathPrefix.length)}`;
+  }
+  if (trimmed.startsWith(verbatimPathPrefix)) {
+    return trimmed.slice(verbatimPathPrefix.length);
+  }
+  return trimmed;
+}
+
 export async function getNativeStorageDirectory(): Promise<{
   name: string;
   handle: RepositoryDirectoryHandle;
 }> {
   const { path } = await storage("root");
-  const rootName = path?.trim() || "应用根目录";
+  if (!path?.trim()) {
+    throw new Error("无法确定应用存储根目录。");
+  }
+  const rootName = formatNativeStorageRootName(path);
   return {
     name: rootName,
     handle: new NativeDirectory(rootName, "")

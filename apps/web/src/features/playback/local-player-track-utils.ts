@@ -91,21 +91,6 @@ export async function resolveLocalRecordPlaybackSource(
     };
   }
 
-  const explicitUrl = track.streamUrl?.trim();
-  if (explicitUrl) {
-    if (explicitUrl.startsWith("/v1/")) {
-      return {
-        url: `${apiBaseUrl}${explicitUrl}`,
-        useCredentials: true
-      };
-    }
-    const isApiProxy = apiBaseUrl ? explicitUrl.startsWith(`${apiBaseUrl}/v1/`) : false;
-    return {
-      url: explicitUrl,
-      useCredentials: isApiProxy
-    };
-  }
-
   const cachedFile = await readCachedTrackAudioFile(
     track.provider,
     track.providerTrackId,
@@ -118,6 +103,21 @@ export async function resolveLocalRecordPlaybackSource(
       mimeType: cachedFile.type || null,
       objectUrl: true,
       cacheHit: true
+    };
+  }
+
+  const explicitUrl = track.streamUrl?.trim();
+  if (explicitUrl) {
+    if (explicitUrl.startsWith("/v1/")) {
+      return {
+        url: `${apiBaseUrl}${explicitUrl}`,
+        useCredentials: true
+      };
+    }
+    const isApiProxy = apiBaseUrl ? explicitUrl.startsWith(`${apiBaseUrl}/v1/`) : false;
+    return {
+      url: explicitUrl,
+      useCredentials: isApiProxy
     };
   }
 

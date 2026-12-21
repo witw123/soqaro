@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         boolean cacheCleared = WebViewCacheCleaner.clearIfInstallChanged(this);
+        registerPlugin(LocalStoragePlugin.class);
         registerPlugin(DesktopLyricsPlugin.class);
         registerPlugin(SystemNotificationPlugin.class);
         registerPlugin(SystemMediaControlsPlugin.class);

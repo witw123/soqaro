@@ -18,6 +18,7 @@ import { resolvePlaybackOwnership } from "@/features/playback/playback-ownership
 import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { WorkspaceQueryProvider } from "@/features/workspace/workspace-query-provider";
 import { AppRouteShell } from "./AppRouteShell";
+import { StorageRootGate } from "./StorageRootGate";
 import { SoftGlassBackdrop } from "@/components/ui/soft-glass";
 
 const SoqaroApp = dynamic(
@@ -31,7 +32,11 @@ const DesktopLyricsOverlay = dynamic(
 );
 
 export function PersistentRoomRuntime({ children }: { children: ReactNode }) {
-  return <RoomRuntime>{children}</RoomRuntime>;
+  return (
+    <StorageRootGate>
+      <RoomRuntime>{children}</RoomRuntime>
+    </StorageRootGate>
+  );
 }
 
 function RoomRuntime({ children }: { children: ReactNode }) {

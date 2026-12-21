@@ -15,6 +15,10 @@ import {
   SoqaroApiError,
   type ProviderAudioQuality
 } from "@/lib/network/soqaro-api";
+import {
+  cacheDirectStreamToLocalRoot,
+  readCachedTrackAudioFile
+} from "@/features/library/local-root-storage";
 import { resolveRoomPlaybackPositionMs } from "@/features/playback/room-playback-clock";
 
 const DRIFT_CORRECTION_INTERVAL_MS = 1_000;
@@ -132,6 +136,24 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
   const autoRecoveryAttemptsRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
   const preferredQualityRef = useRef(preferredQuality);
   preferredQualityRef.current = preferredQuality;
+  const activeObjectUrlRef = useRef<string | null>(null);
+  const activeSourceFromCacheRef = useRef(false);
+  const cacheAbortRef = useRef<AbortController | null>(null);
+
+  const revokeActiveObjectUrl = useCallback(() => {
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+    activeSourceFromCacheRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cacheAbortRef.current?.abort();
+      revokeActiveObjectUrl();
+    };
+  }, [revokeActiveObjectUrl]);
 
   const retryPlayback = useCallback(() => {
     setStreamError(null);
@@ -236,9 +258,11 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     if (!active || !activeTrackId || activeMediaEpoch === null) {
       playAttemptIdRef.current += 1;
       loadedSourceKeyRef.current = null;
+      cacheAbortRef.current?.abort();
       if (!audio.paused) {
         audio.pause();
       }
+      revokeActiveObjectUrl();
       if (audio.hasAttribute("src")) {
         audio.removeAttribute("src");
         audio.load();
@@ -260,56 +284,110 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     let cancelled = false;
     setStreamError(null);
 
-    void resolveTrackDirectPlaybackSource(track, preferredQuality, controller.signal)
-      .then((resolved) => {
+    void (async () => {
+      // Prioritize local disk cache before contacting upstream (skip cache on manual/error retry).
+      if (retryNonce === 0 && track.sourceRef?.trackId) {
+        const cachedFile = await readCachedTrackAudioFile(
+          track.sourceType,
+          track.sourceRef.trackId,
+          preferredQuality
+        ).catch(() => null);
         if (cancelled || !activeRef.current) return;
-        const element = audioRef.current;
-        if (!element) return;
-
-        if (!resolved) {
-          loadedSourceKeyRef.current = null;
+        if (cachedFile) {
+          const element = audioRef.current;
+          if (!element) return;
+          const objectUrl = URL.createObjectURL(cachedFile);
+          loadedSourceKeyRef.current = nextSourceKey;
+          cacheAbortRef.current?.abort();
           element.pause();
-          if (element.hasAttribute("src")) {
-            element.removeAttribute("src");
-            element.load();
-          }
-          setStreamError({
-            provider: isRoomLoginProvider(track.sourceType) ? track.sourceType : null,
-            trackId: track.id,
-            code: null,
-            authRequired: false,
-            message: "当前歌曲缺少可播放的上游音源地址。"
+          revokeActiveObjectUrl();
+          activeObjectUrlRef.current = objectUrl;
+          activeSourceFromCacheRef.current = true;
+          applyAudioSource(element, {
+            url: objectUrl,
+            useCredentials: false,
+            mimeType: cachedFile.type || null
           });
+          element.load();
+          void syncElementToPlayback({ forceSeek: true });
           return;
         }
+      }
 
-        // Only append cache-busting retry query param to Soqaro proxy URLs (Bilibili);
-        // third-party signed CDN URLs (NetEase/QQ Music/Alist) are freshly resolved on retry.
-        const finalSource = resolved.useCredentials
-          ? { ...resolved, url: appendRetryParam(resolved.url, retryNonce) }
-          : resolved;
+      const resolved = await resolveTrackDirectPlaybackSource(
+        track,
+        preferredQuality,
+        controller.signal
+      );
+      if (cancelled || !activeRef.current) return;
+      const element = audioRef.current;
+      if (!element) return;
 
-        loadedSourceKeyRef.current = nextSourceKey;
-        element.pause();
-        applyAudioSource(element, finalSource);
-        element.load();
-        void syncElementToPlayback({ forceSeek: true });
-      })
-      .catch((error) => {
-        if (cancelled || isAbortError(error) || !activeRef.current) {
-          return;
-        }
-        const element = audioRef.current;
+      if (!resolved) {
         loadedSourceKeyRef.current = null;
-        if (element) {
-          element.pause();
-          if (element.hasAttribute("src")) {
-            element.removeAttribute("src");
-            element.load();
-          }
+        cacheAbortRef.current?.abort();
+        element.pause();
+        revokeActiveObjectUrl();
+        if (element.hasAttribute("src")) {
+          element.removeAttribute("src");
+          element.load();
         }
-        setStreamError(formatResolveError(error, track));
-      });
+        setStreamError({
+          provider: isRoomLoginProvider(track.sourceType) ? track.sourceType : null,
+          trackId: track.id,
+          code: null,
+          authRequired: false,
+          message: "当前歌曲缺少可播放的上游音源地址。"
+        });
+        return;
+      }
+
+      // Only append cache-busting retry query param to Soqaro proxy URLs (Bilibili);
+      // third-party signed CDN URLs (NetEase/QQ Music/Alist) are freshly resolved on retry.
+      const finalSource = resolved.useCredentials
+        ? { ...resolved, url: appendRetryParam(resolved.url, retryNonce) }
+        : resolved;
+
+      loadedSourceKeyRef.current = nextSourceKey;
+      element.pause();
+      revokeActiveObjectUrl();
+      applyAudioSource(element, finalSource);
+      element.load();
+      void syncElementToPlayback({ forceSeek: true });
+
+      // Cache direct upstream / desktop loopback audio to local disk with zero server traffic.
+      cacheAbortRef.current?.abort();
+      if (!finalSource.useCredentials && track.sourceRef?.trackId) {
+        const cacheController = new AbortController();
+        cacheAbortRef.current = cacheController;
+        void cacheDirectStreamToLocalRoot({
+          provider: track.sourceType,
+          trackId: track.sourceRef.trackId,
+          quality: preferredQuality,
+          url: finalSource.url,
+          useCredentials: finalSource.useCredentials,
+          mimeType: finalSource.mimeType,
+          overwrite: retryNonce > 0,
+          signal: cacheController.signal
+        });
+      }
+    })().catch((error) => {
+      if (cancelled || isAbortError(error) || !activeRef.current) {
+        return;
+      }
+      const element = audioRef.current;
+      loadedSourceKeyRef.current = null;
+      cacheAbortRef.current?.abort();
+      if (element) {
+        element.pause();
+        revokeActiveObjectUrl();
+        if (element.hasAttribute("src")) {
+          element.removeAttribute("src");
+          element.load();
+        }
+      }
+      setStreamError(formatResolveError(error, track));
+    });
 
     return () => {
       cancelled = true;
@@ -324,6 +402,7 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
     audioRef,
     preferredQuality,
     retryNonce,
+    revokeActiveObjectUrl,
     syncElementToPlayback
   ]);
 
@@ -360,9 +439,8 @@ export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
       const track = currentTrackRef.current;
       if (!track || !audio.getAttribute("src")) return;
 
-      // Bilibili CDN edges / loopback proxy tokens can expire mid-playback or after long pause;
-      // automatically re-resolve and reconnect once before surfacing a stream error.
-      if (track.sourceType === "bilibili") {
+      // If a locally cached file failed to decode, fall back once to a fresh upstream resolve.
+      if (activeSourceFromCacheRef.current || track.sourceType === "bilibili") {
         const snap = playbackRef.current;
         const recoveryKey = `${track.id}|${snap?.mediaEpoch ?? 0}|${preferredQualityRef.current}`;
         const prev = autoRecoveryAttemptsRef.current;

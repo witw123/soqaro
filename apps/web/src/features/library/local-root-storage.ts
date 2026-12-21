@@ -18,8 +18,17 @@ const HANDLE_STORE_NAME = "handles";
 const HANDLE_RECORD_KEY = "root";
 const REPOSITORY_DIR = ".soqaro";
 const CACHE_AUDIO_SEGMENTS = [REPOSITORY_DIR, "cache", "audio"] as const;
-const MAX_CACHED_AUDIO_BYTES = 120 * 1024 * 1024;
+export const LOCAL_CACHE_AUDIO_RELATIVE_PATH = ".soqaro/cache/audio";
+export const MAX_CACHED_AUDIO_BYTES = 120 * 1024 * 1024;
 const CACHED_AUDIO_EXTENSIONS = ["m4a", "mp3", "flac", "ogg", "webm", "wav", "aac", "opus"] as const;
+const CACHED_AUDIO_QUALITIES = new Set<ProviderAudioQuality>([
+  "standard",
+  "high",
+  "exhigh",
+  "lossless",
+  "hires"
+]);
+const KNOWN_CACHE_PROVIDERS = new Set(["netease", "qqmusic", "bilibili", "alist"]);
 
 const AUDIO_FILE_EXTENSIONS = new Set([
   "mp3",
@@ -52,9 +61,80 @@ export type LocalStorageBucketStats = {
   bytes: number;
 };
 
+export type StorageFormatBreakdown = {
+  extension: string;
+  fileCount: number;
+  bytes: number;
+};
+
+export type StorageProviderBreakdown = {
+  provider: string;
+  fileCount: number;
+  bytes: number;
+};
+
+export type StorageQualityBreakdown = {
+  quality: ProviderAudioQuality | "unknown";
+  fileCount: number;
+  bytes: number;
+};
+
+export type StorageDirectoryBreakdown = {
+  directory: string;
+  fileCount: number;
+  bytes: number;
+};
+
+export type CachedAudioFileEntry = {
+  fileName: string;
+  relativePath: string;
+  provider: string;
+  trackId: string;
+  quality: ProviderAudioQuality | null;
+  extension: string;
+  bytes: number;
+  lastModified: number;
+};
+
+export type LocalAudioFileEntry = {
+  fileName: string;
+  relativePath: string;
+  directory: string;
+  title: string;
+  artist: string;
+  extension: string;
+  bytes: number;
+  lastModified: number;
+};
+
+export type StorageResidueEntry = {
+  relativePath: string;
+  bytes: number;
+  lastModified: number;
+};
+
 export type LocalRootStorageStats = {
-  cache: LocalStorageBucketStats;
-  local: LocalStorageBucketStats;
+  scannedAt: number;
+  totalBytes: number;
+  totalFileCount: number;
+  cache: LocalStorageBucketStats & {
+    maxSingleFileBytes: number;
+    latestModified: number;
+    byProvider: StorageProviderBreakdown[];
+    byQuality: StorageQualityBreakdown[];
+    byFormat: StorageFormatBreakdown[];
+    files: CachedAudioFileEntry[];
+  };
+  local: LocalStorageBucketStats & {
+    directoryCount: number;
+    latestModified: number;
+    byFormat: StorageFormatBreakdown[];
+    byDirectory: StorageDirectoryBreakdown[];
+    files: LocalAudioFileEntry[];
+  };
+  residue: LocalStorageBucketStats & {
+    files: StorageResidueEntry[];
+  };
 };
 
 export type LocalRootCleanResult = {
@@ -70,11 +150,54 @@ export function supportsLocalRootDirectoryPicker(): boolean {
   );
 }
 
-export function isSupportedAudioFileName(fileName: string): boolean {
+export function getAudioFileExtension(fileName: string): string {
   const dotIndex = fileName.lastIndexOf(".");
-  if (dotIndex <= 0 || dotIndex === fileName.length - 1) return false;
-  const ext = fileName.slice(dotIndex + 1).toLowerCase();
-  return AUDIO_FILE_EXTENSIONS.has(ext);
+  if (dotIndex <= 0 || dotIndex === fileName.length - 1) return "";
+  return fileName.slice(dotIndex + 1).toLowerCase();
+}
+
+export function isSupportedAudioFileName(fileName: string): boolean {
+  const ext = getAudioFileExtension(fileName);
+  return ext.length > 0 && AUDIO_FILE_EXTENSIONS.has(ext);
+}
+
+export function parseCachedAudioFileName(fileName: string): {
+  provider: string;
+  trackId: string;
+  quality: ProviderAudioQuality | null;
+  extension: string;
+} {
+  const dotIndex = fileName.lastIndexOf(".");
+  const stem = dotIndex > 0 ? fileName.slice(0, dotIndex) : fileName;
+  const extension = getAudioFileExtension(fileName);
+  const firstUnderscore = stem.indexOf("_");
+  const lastUnderscore = stem.lastIndexOf("_");
+
+  if (firstUnderscore > 0 && lastUnderscore > firstUnderscore) {
+    const rawProvider = stem.slice(0, firstUnderscore).toLowerCase();
+    const rawTrackId = stem.slice(firstUnderscore + 1, lastUnderscore);
+    const rawQuality = stem.slice(lastUnderscore + 1).toLowerCase();
+
+    if (
+      KNOWN_CACHE_PROVIDERS.has(rawProvider) &&
+      rawTrackId.length > 0 &&
+      CACHED_AUDIO_QUALITIES.has(rawQuality as ProviderAudioQuality)
+    ) {
+      return {
+        provider: rawProvider,
+        trackId: rawTrackId,
+        quality: rawQuality as ProviderAudioQuality,
+        extension
+      };
+    }
+  }
+
+  return {
+    provider: "other",
+    trackId: stem,
+    quality: null,
+    extension
+  };
 }
 
 export function inferAudioExtensionFromMime(mimeType: string | null | undefined): string {
@@ -352,19 +475,32 @@ async function ensureSubdirectory(
   return current;
 }
 
-async function getFileSize(fileHandle: RepositoryFileHandle): Promise<number> {
-  if (typeof fileHandle.getSize === "function") {
+async function getFileMetadata(fileHandle: RepositoryFileHandle): Promise<{
+  size: number;
+  lastModified: number;
+}> {
+  if (typeof fileHandle.getMetadata === "function") {
     try {
-      return await fileHandle.getSize();
+      return await fileHandle.getMetadata();
     } catch {
-      // Fallback to getFile()
+      // Fall through to getSize / getFile
     }
   }
   try {
     const file = await fileHandle.getFile();
-    return file.size;
+    return {
+      size: file.size,
+      lastModified: Number.isFinite(file.lastModified) ? file.lastModified : 0
+    };
   } catch {
-    return 0;
+    if (typeof fileHandle.getSize === "function") {
+      try {
+        return { size: await fileHandle.getSize(), lastModified: 0 };
+      } catch {
+        return { size: 0, lastModified: 0 };
+      }
+    }
+    return { size: 0, lastModified: 0 };
   }
 }
 
@@ -482,33 +618,177 @@ export async function requestLocalRootDirectoryPermission(
   return granted;
 }
 
-export async function getLocalRootStorageStats(
+function createEmptyLocalRootStorageStats(scannedAt = Date.now()): LocalRootStorageStats {
+  return {
+    scannedAt,
+    totalBytes: 0,
+    totalFileCount: 0,
+    cache: {
+      fileCount: 0,
+      bytes: 0,
+      maxSingleFileBytes: MAX_CACHED_AUDIO_BYTES,
+      latestModified: 0,
+      byProvider: [],
+      byQuality: [],
+      byFormat: [],
+      files: []
+    },
+    local: {
+      fileCount: 0,
+      bytes: 0,
+      directoryCount: 0,
+      latestModified: 0,
+      byFormat: [],
+      byDirectory: [],
+      files: []
+    },
+    residue: {
+      fileCount: 0,
+      bytes: 0,
+      files: []
+    }
+  };
+}
+
+function addBucketCount(
+  map: Map<string, { fileCount: number; bytes: number }>,
+  key: string,
+  bytes: number
+): void {
+  const existing = map.get(key);
+  if (existing) {
+    existing.fileCount += 1;
+    existing.bytes += bytes;
+  } else {
+    map.set(key, { fileCount: 1, bytes });
+  }
+}
+
+export async function collectLocalRootStorageStats(
+  rootHandle: RepositoryDirectoryHandle,
   signal?: AbortSignal
 ): Promise<LocalRootStorageStats> {
-  const stats: LocalRootStorageStats = {
-    cache: { fileCount: 0, bytes: 0 },
-    local: { fileCount: 0, bytes: 0 }
-  };
-
-  const root = await getActiveRootDirectory();
-  if (!root) return stats;
-  const permission = await queryHandlePermission(root.handle, "read");
-  if (permission !== "granted") return stats;
+  const stats = createEmptyLocalRootStorageStats();
+  const cacheProviderMap = new Map<string, { fileCount: number; bytes: number }>();
+  const cacheQualityMap = new Map<string, { fileCount: number; bytes: number }>();
+  const cacheFormatMap = new Map<string, { fileCount: number; bytes: number }>();
+  const localFormatMap = new Map<string, { fileCount: number; bytes: number }>();
+  const localDirectoryMap = new Map<string, { fileCount: number; bytes: number }>();
 
   await walkDirectoryFiles(
-    root.handle,
+    rootHandle,
     "",
     async (relativePath, fileHandle) => {
-      const bucket = classifyLocalRootRelativePath(relativePath);
-      if (!bucket) return;
-      const bytes = await getFileSize(fileHandle);
-      stats[bucket].fileCount += 1;
-      stats[bucket].bytes += bytes;
+      const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const bucket = classifyLocalRootRelativePath(normalized);
+      if (bucket === "cache") {
+        const meta = await getFileMetadata(fileHandle);
+        const parsed = parseCachedAudioFileName(fileHandle.name);
+        const extUpper = (parsed.extension || "UNKNOWN").toUpperCase();
+        const qualityKey = parsed.quality ?? "unknown";
+
+        stats.cache.fileCount += 1;
+        stats.cache.bytes += meta.size;
+        if (meta.lastModified > stats.cache.latestModified) {
+          stats.cache.latestModified = meta.lastModified;
+        }
+        addBucketCount(cacheProviderMap, parsed.provider, meta.size);
+        addBucketCount(cacheQualityMap, qualityKey, meta.size);
+        addBucketCount(cacheFormatMap, extUpper, meta.size);
+        stats.cache.files.push({
+          fileName: fileHandle.name,
+          relativePath: normalized,
+          provider: parsed.provider,
+          trackId: parsed.trackId,
+          quality: parsed.quality,
+          extension: extUpper,
+          bytes: meta.size,
+          lastModified: meta.lastModified
+        });
+        return;
+      }
+
+      if (bucket === "local") {
+        const meta = await getFileMetadata(fileHandle);
+        const slashIndex = normalized.lastIndexOf("/");
+        const directory = slashIndex > 0 ? normalized.slice(0, slashIndex) : "";
+        const extUpper = (getAudioFileExtension(fileHandle.name) || "UNKNOWN").toUpperCase();
+        const parsedMeta = parseAudioFileNameMetadata(fileHandle.name);
+
+        stats.local.fileCount += 1;
+        stats.local.bytes += meta.size;
+        if (meta.lastModified > stats.local.latestModified) {
+          stats.local.latestModified = meta.lastModified;
+        }
+        addBucketCount(localFormatMap, extUpper, meta.size);
+        addBucketCount(localDirectoryMap, directory, meta.size);
+        stats.local.files.push({
+          fileName: fileHandle.name,
+          relativePath: normalized,
+          directory,
+          title: parsedMeta.title,
+          artist: parsedMeta.artist,
+          extension: extUpper,
+          bytes: meta.size,
+          lastModified: meta.lastModified
+        });
+        return;
+      }
+
+      if (normalized.startsWith(`${REPOSITORY_DIR}/`)) {
+        const meta = await getFileMetadata(fileHandle);
+        stats.residue.fileCount += 1;
+        stats.residue.bytes += meta.size;
+        stats.residue.files.push({
+          relativePath: normalized,
+          bytes: meta.size,
+          lastModified: meta.lastModified
+        });
+      }
     },
     signal
   );
 
+  stats.cache.byProvider = Array.from(cacheProviderMap.entries())
+    .map(([provider, item]) => ({ provider, ...item }))
+    .sort((a, b) => b.bytes - a.bytes || b.fileCount - a.fileCount);
+  stats.cache.byQuality = Array.from(cacheQualityMap.entries())
+    .map(([quality, item]) => ({
+      quality: quality as ProviderAudioQuality | "unknown",
+      ...item
+    }))
+    .sort((a, b) => b.bytes - a.bytes || b.fileCount - a.fileCount);
+  stats.cache.byFormat = Array.from(cacheFormatMap.entries())
+    .map(([extension, item]) => ({ extension, ...item }))
+    .sort((a, b) => b.bytes - a.bytes || b.fileCount - a.fileCount);
+  stats.cache.files.sort((a, b) => b.bytes - a.bytes || b.lastModified - a.lastModified);
+
+  stats.local.byFormat = Array.from(localFormatMap.entries())
+    .map(([extension, item]) => ({ extension, ...item }))
+    .sort((a, b) => b.bytes - a.bytes || b.fileCount - a.fileCount);
+  stats.local.byDirectory = Array.from(localDirectoryMap.entries())
+    .map(([directory, item]) => ({ directory, ...item }))
+    .sort((a, b) => b.bytes - a.bytes || b.fileCount - a.fileCount);
+  stats.local.directoryCount = stats.local.byDirectory.length;
+  stats.local.files.sort((a, b) => b.bytes - a.bytes || a.title.localeCompare(b.title, "zh-Hans-CN"));
+
+  stats.residue.files.sort((a, b) => b.bytes - a.bytes);
+
+  stats.totalBytes = stats.cache.bytes + stats.local.bytes + stats.residue.bytes;
+  stats.totalFileCount = stats.cache.fileCount + stats.local.fileCount + stats.residue.fileCount;
+  stats.scannedAt = Date.now();
   return stats;
+}
+
+export async function getLocalRootStorageStats(
+  signal?: AbortSignal
+): Promise<LocalRootStorageStats> {
+  const root = await getActiveRootDirectory();
+  if (!root) return createEmptyLocalRootStorageStats();
+  const permission = await queryHandlePermission(root.handle, "read");
+  if (permission !== "granted") return createEmptyLocalRootStorageStats();
+
+  return collectLocalRootStorageStats(root.handle, signal);
 }
 
 async function clearDirectoryChildren(
@@ -535,6 +815,75 @@ async function clearDirectoryChildren(
   return { deletedEntryCount, failedEntryCount };
 }
 
+async function clearSoqaroResidueInRoot(
+  rootHandle: RepositoryDirectoryHandle
+): Promise<LocalRootCleanResult> {
+  let deletedEntryCount = 0;
+  let failedEntryCount = 0;
+
+  const repoDir = await ensureSubdirectory(rootHandle, [REPOSITORY_DIR], false);
+  if (!repoDir) {
+    return { deletedEntryCount, failedEntryCount };
+  }
+
+  if (typeof repoDir.values === "function") {
+    const repoNames: string[] = [];
+    for await (const entry of repoDir.values()) {
+      if (entry.name !== "cache") {
+        repoNames.push(entry.name);
+      }
+    }
+    for (const name of repoNames) {
+      try {
+        await repoDir.removeEntry(name, { recursive: true });
+        deletedEntryCount += 1;
+      } catch {
+        failedEntryCount += 1;
+      }
+    }
+  }
+
+  const cacheDir = await ensureSubdirectory(repoDir, ["cache"], false);
+  if (cacheDir) {
+    if (typeof cacheDir.values === "function") {
+      const cacheNames: string[] = [];
+      for await (const entry of cacheDir.values()) {
+        if (entry.name !== "audio") {
+          cacheNames.push(entry.name);
+        }
+      }
+      for (const name of cacheNames) {
+        try {
+          await cacheDir.removeEntry(name, { recursive: true });
+          deletedEntryCount += 1;
+        } catch {
+          failedEntryCount += 1;
+        }
+      }
+    }
+
+    const audioDir = await ensureSubdirectory(cacheDir, ["audio"], false);
+    if (audioDir && typeof audioDir.values === "function") {
+      const staleAudioEntries: string[] = [];
+      for await (const entry of audioDir.values()) {
+        if (entry.kind === "directory" || !isSupportedAudioFileName(entry.name)) {
+          staleAudioEntries.push(entry.name);
+        }
+      }
+      for (const name of staleAudioEntries) {
+        try {
+          await audioDir.removeEntry(name, { recursive: true });
+          deletedEntryCount += 1;
+        } catch {
+          failedEntryCount += 1;
+        }
+      }
+    }
+  }
+
+  return { deletedEntryCount, failedEntryCount };
+}
+
 export async function clearLocalRootAudioCache(): Promise<LocalRootCleanResult> {
   const root = await getActiveRootDirectory();
   if (!root) return { deletedEntryCount: 0, failedEntryCount: 0 };
@@ -543,14 +892,98 @@ export async function clearLocalRootAudioCache(): Promise<LocalRootCleanResult> 
   }
 
   const cacheAudioDir = await ensureSubdirectory(root.handle, CACHE_AUDIO_SEGMENTS, false);
-  const result = cacheAudioDir
+  const audioClean = cacheAudioDir
     ? await clearDirectoryChildren(cacheAudioDir)
     : { deletedEntryCount: 0, failedEntryCount: 0 };
+  const residueClean = await clearSoqaroResidueInRoot(root.handle);
+  const result = {
+    deletedEntryCount: audioClean.deletedEntryCount + residueClean.deletedEntryCount,
+    failedEntryCount: audioClean.failedEntryCount + residueClean.failedEntryCount
+  };
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(localRootStorageChangedEvent));
   }
   return result;
+}
+
+export async function clearLocalRootResidue(): Promise<LocalRootCleanResult> {
+  const root = await getActiveRootDirectory();
+  if (!root) return { deletedEntryCount: 0, failedEntryCount: 0 };
+  if (!(await requestHandlePermission(root.handle, "readwrite"))) {
+    throw new Error("需要本地目录写入权限才能清理残留文件。");
+  }
+
+  const result = await clearSoqaroResidueInRoot(root.handle);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(localRootStorageChangedEvent));
+  }
+  return result;
+}
+
+export async function deleteCachedAudioFile(fileName: string): Promise<boolean> {
+  const trimmed = fileName.trim();
+  if (!trimmed || /[/\\:\0]/.test(trimmed) || trimmed === "." || trimmed === "..") {
+    throw new Error("无效的缓存文件名。");
+  }
+  const root = await getActiveRootDirectory();
+  if (!root) return false;
+  if (!(await requestHandlePermission(root.handle, "readwrite"))) {
+    throw new Error("需要本地目录写入权限才能删除缓存文件。");
+  }
+
+  const cacheAudioDir = await ensureSubdirectory(root.handle, CACHE_AUDIO_SEGMENTS, false);
+  if (!cacheAudioDir) return false;
+
+  await cacheAudioDir.removeEntry(trimmed, { recursive: false });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(localRootStorageChangedEvent));
+  }
+  return true;
+}
+
+export async function clearLocalRootAudioCacheByProvider(
+  provider: string
+): Promise<LocalRootCleanResult> {
+  const targetProvider = provider.trim().toLowerCase();
+  if (!targetProvider) {
+    return { deletedEntryCount: 0, failedEntryCount: 0 };
+  }
+  const root = await getActiveRootDirectory();
+  if (!root) return { deletedEntryCount: 0, failedEntryCount: 0 };
+  if (!(await requestHandlePermission(root.handle, "readwrite"))) {
+    throw new Error("需要本地目录写入权限才能清理缓存。");
+  }
+
+  const cacheAudioDir = await ensureSubdirectory(root.handle, CACHE_AUDIO_SEGMENTS, false);
+  if (!cacheAudioDir || typeof cacheAudioDir.values !== "function") {
+    return { deletedEntryCount: 0, failedEntryCount: 0 };
+  }
+
+  const matchingNames: string[] = [];
+  for await (const entry of cacheAudioDir.values()) {
+    if (entry.kind !== "file" || !isSupportedAudioFileName(entry.name)) continue;
+    const parsed = parseCachedAudioFileName(entry.name);
+    if (parsed.provider === targetProvider) {
+      matchingNames.push(entry.name);
+    }
+  }
+
+  let deletedEntryCount = 0;
+  let failedEntryCount = 0;
+  for (const name of matchingNames) {
+    try {
+      await cacheAudioDir.removeEntry(name, { recursive: false });
+      deletedEntryCount += 1;
+    } catch {
+      failedEntryCount += 1;
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(localRootStorageChangedEvent));
+  }
+  return { deletedEntryCount, failedEntryCount };
 }
 
 /**
@@ -648,9 +1081,9 @@ export async function scanLocalRootTracks(
       const meta = parseAudioFileNameMetadata(fileHandle.name);
       let modifiedIso = new Date().toISOString();
       try {
-        const file = await fileHandle.getFile();
-        if (file.lastModified > 0) {
-          modifiedIso = new Date(file.lastModified).toISOString();
+        const fileMeta = await getFileMetadata(fileHandle);
+        if (fileMeta.lastModified > 0) {
+          modifiedIso = new Date(fileMeta.lastModified).toISOString();
         }
       } catch {
         // Use current timestamp fallback

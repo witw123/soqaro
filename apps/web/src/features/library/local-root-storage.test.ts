@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import type { RepositoryDirectoryHandle, RepositoryFileHandle } from "./directory-handle";
 import {
   buildCachedAudioFileName,
   classifyLocalRootRelativePath,
+  collectLocalRootStorageStats,
   inferAudioExtensionFromMime,
   isDirectCacheEligibleUrl,
   isSupportedAudioFileName,
   parseAudioFileNameMetadata,
+  parseCachedAudioFileName,
   scheduleDeferredAudioCache
 } from "./local-root-storage";
 
@@ -127,5 +130,124 @@ describe("local-root-storage helpers", () => {
       handler(new Event("canplaythrough"));
     }
     expect(cancelledRun).not.toHaveBeenCalled();
+  });
+
+  it("parses provider, track id, quality and extension from cached audio filenames", () => {
+    expect(parseCachedAudioFileName("netease_186016_exhigh.mp3")).toEqual({
+      provider: "netease",
+      trackId: "186016",
+      quality: "exhigh",
+      extension: "mp3"
+    });
+    expect(parseCachedAudioFileName("bilibili_BV197Yw65E4p_42354607695_lossless.m4a")).toEqual({
+      provider: "bilibili",
+      trackId: "BV197Yw65E4p_42354607695",
+      quality: "lossless",
+      extension: "m4a"
+    });
+    expect(parseCachedAudioFileName("qqmusic_001abc_hires.flac")).toEqual({
+      provider: "qqmusic",
+      trackId: "001abc",
+      quality: "hires",
+      extension: "flac"
+    });
+    expect(parseCachedAudioFileName("manual_custom_track.mp3")).toEqual({
+      provider: "other",
+      trackId: "manual_custom_track",
+      quality: null,
+      extension: "mp3"
+    });
+  });
+
+  it("collects detailed provider, quality, format, directory and residue storage stats", async () => {
+    type FakeFileNode = { size: number; lastModified: number };
+    type FakeTree = { [name: string]: FakeTree | FakeFileNode };
+    const isFakeFileNode = (node: FakeTree | FakeFileNode): node is FakeFileNode =>
+      typeof (node as FakeFileNode).size === "number" &&
+      typeof (node as FakeFileNode).lastModified === "number";
+
+    const makeFile = (name: string, size: number, lastModified: number): RepositoryFileHandle => ({
+      kind: "file",
+      name,
+      getMetadata: async () => ({ size, lastModified }),
+      getSize: async () => size,
+      getFile: async () => new File([new Uint8Array(size)], name, { lastModified }),
+      createWritable: async () => {
+        throw new Error("not used");
+      }
+    });
+
+    const makeDir = (name: string, tree: FakeTree): RepositoryDirectoryHandle => ({
+      kind: "directory",
+      name,
+      getDirectoryHandle: async () => {
+        throw new Error("not used");
+      },
+      getFileHandle: async () => {
+        throw new Error("not used");
+      },
+      removeEntry: async () => undefined,
+      async *values() {
+        for (const [childName, node] of Object.entries(tree)) {
+          if (isFakeFileNode(node)) {
+            yield makeFile(childName, node.size, node.lastModified);
+          } else {
+            yield makeDir(childName, node);
+          }
+        }
+      }
+    });
+
+    const root = makeDir("MusicRoot", {
+      ".soqaro": {
+        cache: {
+          audio: {
+            "netease_1001_exhigh.mp3": { size: 4_000_000, lastModified: 1_700_000_000_000 },
+            "bilibili_BV1_42_lossless.m4a": { size: 12_000_000, lastModified: 1_700_000_500_000 },
+            "netease_1002_lossless.flac": { size: 28_000_000, lastModified: 1_700_000_200_000 },
+            "netease_1003_exhigh.mp3.writing-tmp": { size: 512_000, lastModified: 1_700_000_300_000 }
+          }
+        },
+        "stale.json": { size: 1024, lastModified: 1_699_000_000_000 }
+      },
+      "周杰伦 - 晴天.flac": { size: 32_000_000, lastModified: 1_700_000_100_000 },
+      OST: {
+        "Yoko - Track.mp3": { size: 8_000_000, lastModified: 1_700_000_400_000 }
+      },
+      "notes.txt": { size: 400, lastModified: 1_700_000_000_000 }
+    });
+
+    const stats = await collectLocalRootStorageStats(root);
+
+    expect(stats.cache.fileCount).toBe(3);
+    expect(stats.cache.bytes).toBe(44_000_000);
+    expect(stats.cache.latestModified).toBe(1_700_000_500_000);
+    expect(stats.cache.byProvider).toEqual([
+      { provider: "netease", fileCount: 2, bytes: 32_000_000 },
+      { provider: "bilibili", fileCount: 1, bytes: 12_000_000 }
+    ]);
+    expect(stats.cache.byQuality).toEqual([
+      { quality: "lossless", fileCount: 2, bytes: 40_000_000 },
+      { quality: "exhigh", fileCount: 1, bytes: 4_000_000 }
+    ]);
+    expect(stats.cache.byFormat).toEqual([
+      { extension: "FLAC", fileCount: 1, bytes: 28_000_000 },
+      { extension: "M4A", fileCount: 1, bytes: 12_000_000 },
+      { extension: "MP3", fileCount: 1, bytes: 4_000_000 }
+    ]);
+    expect(stats.cache.files[0]?.fileName).toBe("netease_1002_lossless.flac");
+
+    expect(stats.local.fileCount).toBe(2);
+    expect(stats.local.bytes).toBe(40_000_000);
+    expect(stats.local.directoryCount).toBe(2);
+    expect(stats.local.byDirectory).toEqual([
+      { directory: "", fileCount: 1, bytes: 32_000_000 },
+      { directory: "OST", fileCount: 1, bytes: 8_000_000 }
+    ]);
+
+    expect(stats.residue.fileCount).toBe(2);
+    expect(stats.residue.bytes).toBe(513_024);
+    expect(stats.totalBytes).toBe(84_513_024);
+    expect(stats.totalFileCount).toBe(7);
   });
 });

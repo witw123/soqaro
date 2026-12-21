@@ -1,10 +1,16 @@
 // Minimal File System Access subset shared by browser directory handles
 // and native Tauri / Capacitor fixed-root directory adapters.
+export interface RepositoryFileMetadata {
+  size: number;
+  lastModified: number;
+}
+
 export interface RepositoryFileHandle {
   readonly kind: "file";
   readonly name: string;
   getFile(): Promise<File>;
   getSize?(): Promise<number>;
+  getMetadata?(): Promise<RepositoryFileMetadata>;
   createWritable(): Promise<{
     write(data: Blob | string): Promise<void>;
     close(): Promise<void>;

@@ -1,5 +1,9 @@
 import { capacitorPlugin, isCapacitorRuntime, isTauriRuntime } from "@/lib/desktop/tauri";
-import type { RepositoryDirectoryHandle, RepositoryFileHandle } from "./directory-handle";
+import type {
+  RepositoryDirectoryHandle,
+  RepositoryFileHandle,
+  RepositoryFileMetadata
+} from "./directory-handle";
 
 type Entry = { name: string; kind: "file" | "directory"; size: number; modified: number };
 type StorageReply = {
@@ -85,10 +89,29 @@ class NativeFile implements RepositoryFileHandle {
 
   constructor(
     readonly name: string,
-    private readonly path: string
+    private readonly path: string,
+    private readonly knownSize?: number,
+    private readonly knownModified?: number
   ) {}
 
+  async getMetadata(): Promise<RepositoryFileMetadata> {
+    if (typeof this.knownSize === "number" && typeof this.knownModified === "number") {
+      return {
+        size: this.knownSize,
+        lastModified: this.knownModified
+      };
+    }
+    const entry = (await storage("stat", this.path)).entry!;
+    return {
+      size: entry.size,
+      lastModified: entry.modified
+    };
+  }
+
   async getSize(): Promise<number> {
+    if (typeof this.knownSize === "number") {
+      return this.knownSize;
+    }
     return (await storage("stat", this.path)).entry!.size;
   }
 
@@ -185,7 +208,7 @@ class NativeDirectory implements RepositoryDirectoryHandle {
       const path = childPath(this.path, entry.name);
       yield entry.kind === "directory"
         ? new NativeDirectory(entry.name, path)
-        : new NativeFile(entry.name, path);
+        : new NativeFile(entry.name, path, entry.size, entry.modified);
     }
   }
 }

@@ -1115,9 +1115,9 @@ export function SettingsPage() {
       id: "localStorageCard",
       categoryId: "storage",
       sectionTitle: "本地根目录与缓存",
-      label: "本地根目录与存储管理",
-      description: "管理本地根目录、查看播放缓存与根目录音频并清理缓存。",
-      keywords: ["存储", "根目录", "缓存", "曲库", "目录", "磁盘空间", "清理缓存", "扫描目录", "用量", "storage", "cache"],
+      label: "本地根目录与存储空间",
+      description: "查看根目录路径、播放缓存分布、音频文件明细与应用运行数据占用。",
+      keywords: ["存储", "存储空间", "根目录", "缓存", "曲库", "目录", "磁盘空间", "清理缓存", "扫描目录", "用量", "占用", "明细", "格式", "音质", "运行数据", "localStorage", "IndexedDB", "storage", "cache"],
       render: () => <LocalStorageManagementCard key="localStorageCard" />
     },
 
